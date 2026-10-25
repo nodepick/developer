@@ -1,5 +1,17 @@
 # CHANGELOG.md
 
+## [0.1.5] - 2026-10-25
+
+### Added
+- Added `--disk` alias to `--storage` (`-s`) on `np node create`.
+
+### Changed
+- Confirmed and enforced GB specifications for both `memory` (min: 1 GB) and `storage` / `disk` (min: 10 GB) across SDK and CLI node creation, normalizing legacy byte/MB inputs to prevent sending out-of-scale integer values to the upstream API.
+- Updated `np node get` table output to display memory and storage in GB.
+- Required Node ID (UUID) for all node lifecycle and management operations (`get`, `delete`, `reboot`, `shutdown`, `boot`, `attach-ip`, `detach-ip`), eliminating accidental mutations caused by duplicate display names.
+- Removed client-side node resolution loop (`resolve_node_id`), eliminating redundant `GET /api/v1/nodes` list requests prior to each node operation.
+- Updated CLI argument help messages to explicitly specify `Node ID (UUID)`.
+
 ## [0.1.4] - 2026-10-08
 
 ### Added

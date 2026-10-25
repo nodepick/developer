@@ -7,7 +7,7 @@ if not logger.handlers:
     logger.addHandler(logging.NullHandler())
     logger.setLevel(logging.WARNING)
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 from .client import NodePickClient
 from .mcp import NodepickMCPClient
@@ -87,11 +87,13 @@ def node_list() -> List[Dict[str, Any]]:
     return _get_default_client().node_list()
 
 def node_create(
-    memory: Optional[int] = 1,
+    memory: Optional[Union[int, float]] = 1,
     cpu: Optional[int] = 1,
     network_type: str = "private",
     display_name: Optional[str] = None,
     storage_gb: Optional[int] = None,
+    disk: Optional[int] = None,
+    storage: Optional[int] = None,
     region: Optional[str] = None,
     network_id: Optional[str] = None,
     vpc: Optional[Union[str, Dict[str, Any]]] = None,
@@ -106,6 +108,8 @@ def node_create(
         network_type=network_type,
         display_name=display_name,
         storage_gb=storage_gb,
+        disk=disk,
+        storage=storage,
         region=region,
         network_id=network_id,
         vpc=vpc,

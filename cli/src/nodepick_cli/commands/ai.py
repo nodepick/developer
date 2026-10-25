@@ -116,7 +116,7 @@ def mcp_configure(
         help=f"AI Agent to configure (supported: {', '.join(SUPPORTED_AGENTS)})",
     ),
     nodes: Optional[List[str]] = typer.Argument(
-        None, help="Node IDs or display names to configure MCP for (if omitted, configures all nodes)"
+        None, help="Node IDs (UUIDs) to configure MCP for (if omitted, configures all nodes)"
     ),
     insecure: bool = typer.Option(
         False,
@@ -187,7 +187,7 @@ def mcp_configure(
                 console.print("[yellow]No compute nodes found to configure.[/yellow]")
                 return
             target_nodes = [
-                node.get("vm_uuid") or node.get("id") or node.get("display_name")
+                node.get("vm_uuid") or node.get("id")
                 for node in all_nodes
             ]
             target_nodes = [n for n in target_nodes if n]

@@ -45,6 +45,13 @@ def _normalize_memory_gb(memory: Optional[Union[int, float]]) -> float:
         return memory / 1024.0
     return float(memory)
 
+def _normalize_storage_gb(storage: Optional[Union[int, float]]) -> Optional[int]:
+    if storage is None:
+        return None
+    if storage > 1024 * 1024:
+        return int(storage / (1024 * 1024 * 1024))
+    return int(storage)
+
 class NodePickClient:
     def __init__(self, api_key: Optional[str] = None, base_url: str = "https://api.nodepick.ai"):
         self.base_url = base_url.rstrip("/")
@@ -112,20 +119,6 @@ class NodePickClient:
         response.raise_for_status()
         res = response.json()
         return res.get("vms", res if isinstance(res, list) else [])
-
-    def resolve_node_id(self, identifier: str) -> str:
-        """Resolve node_id or display_name to node ID / VM UUID."""
-        if not identifier:
-            raise ValueError("Node not found")
-        nodes = self.node_list()
-        for node in nodes:
-            name = node.get("display_name") or node.get("displayName")
-            vm_id = node.get("id") or node.get("vmId")
-            vm_uuid = node.get("vm_uuid") or node.get("vmUuid")
-            if identifier in (name, vm_id, vm_uuid):
-                return vm_uuid or vm_id or identifier
-        raise ValueError(f"Node not found: '{identifier}'")
-
 
     def find_compute(
         self,
@@ -331,11 +324,13 @@ class NodePickClient:
 
     def node_create(
         self,
-        memory: Optional[int] = 1,
+        memory: Optional[Union[int, float]] = 1,
         cpu: Optional[int] = 1,
         network_type: str = "private",
         display_name: Optional[str] = None,
         storage_gb: Optional[int] = None,
+        disk: Optional[int] = None,
+        storage: Optional[int] = None,
         region: Optional[str] = None,
         network_id: Optional[str] = None,
         vpc: Optional[Union[str, Dict[str, Any]]] = None,
@@ -344,7 +339,27 @@ class NodePickClient:
         host_id: Optional[str] = None,
         max_price: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Deploy a new compute node (`POST /api/v1/nodes`)."""
+        """Deploy a new compute node (`POST /api/v1/nodes`).
+
+        Args:
+            memory: System RAM in gigabytes (GB). Minimum: 1 GB (default: 1).
+            cpu: Number of vCPUs. Minimum: 1 vCPU (default: 1).
+            network_type: Network type ("private" or "public", default: "private").
+            display_name: Optional human-readable display name.
+            storage_gb: Disk storage in gigabytes (GB). Minimum: 10 GB (default: 10).
+            disk: Alias for storage_gb.
+            storage: Alias for storage_gb.
+            region: Target datacenter or region (e.g. "us-west-1", "fmt1").
+            network_id: Target VPC network UUID.
+            vpc: Target VPC network name, UUID, or dict object.
+            vpc_id: Target VPC network UUID.
+            system_id: Specific compute host ID to pin placement.
+            host_id: Alias for system_id.
+            max_price: Maximum monthly USD rate willing to pay.
+        """
+        raw_storage = storage_gb if storage_gb is not None else (storage if storage is not None else disk)
+        effective_storage_gb = _normalize_storage_gb(raw_storage) if raw_storage is not None else 10
+
         # Enforce minimum requirements: 1 GB RAM, 1 vCPU, 10 GB Disk
         effective_mem_gb = _normalize_memory_gb(memory) if memory is not None else 1.0
         if effective_mem_gb < 1.0:
@@ -353,20 +368,19 @@ class NodePickClient:
         if cpu is not None and cpu < 1:
             raise ValueError(f"CPU must be at least 1 vCPU (got {cpu})")
 
-        if storage_gb is not None and storage_gb < 10:
-            raise ValueError(f"Storage must be at least 10 GB (got {storage_gb})")
+        if effective_storage_gb < 10:
+            raise ValueError(f"Storage must be at least 10 GB (got {effective_storage_gb})")
+
+        req_mem = int(effective_mem_gb) if effective_mem_gb == int(effective_mem_gb) else effective_mem_gb
 
         payload: Dict[str, Any] = {
             "networkType": network_type,
+            "memory": req_mem,
+            "cpu": cpu if cpu is not None else 1,
+            "storageGb": effective_storage_gb,
         }
         if display_name is not None:
             payload["displayName"] = display_name
-        if memory is not None:
-            payload["memory"] = memory
-        if cpu is not None:
-            payload["cpu"] = cpu
-        if storage_gb is not None:
-            payload["storageGb"] = storage_gb
         if region is not None:
             self._validate_region(region)
             payload["region"] = region
@@ -420,36 +434,41 @@ class NodePickClient:
 
     def node_get_details(self, node_id: str) -> Dict[str, Any]:
         """Get compute node details (`GET /api/v1/nodes/[id]`)."""
-        target_id = self.resolve_node_id(node_id)
-        response = self._client.get(f"/api/v1/nodes/{target_id}")
+        if not node_id:
+            raise ValueError("Node ID is required")
+        response = self._client.get(f"/api/v1/nodes/{node_id}")
         response.raise_for_status()
         return response.json()
 
     def node_delete(self, node_id: str) -> Dict[str, Any]:
         """Delete compute node (`DELETE /api/v1/nodes/[id]`)."""
-        target_id = self.resolve_node_id(node_id)
-        response = self._client.delete(f"/api/v1/nodes/{target_id}")
+        if not node_id:
+            raise ValueError("Node ID is required")
+        response = self._client.delete(f"/api/v1/nodes/{node_id}")
         response.raise_for_status()
         return response.json()
 
     def node_shutdown(self, node_id: str) -> Dict[str, Any]:
         """Shutdown compute node (`POST /api/v1/nodes/[id]/shutdown`)."""
-        target_id = self.resolve_node_id(node_id)
-        response = self._client.post(f"/api/v1/nodes/{target_id}/shutdown")
+        if not node_id:
+            raise ValueError("Node ID is required")
+        response = self._client.post(f"/api/v1/nodes/{node_id}/shutdown")
         response.raise_for_status()
         return response.json()
 
     def node_reboot(self, node_id: str) -> Dict[str, Any]:
         """Reboot compute node (`POST /api/v1/nodes/[id]/reboot`)."""
-        target_id = self.resolve_node_id(node_id)
-        response = self._client.post(f"/api/v1/nodes/{target_id}/reboot")
+        if not node_id:
+            raise ValueError("Node ID is required")
+        response = self._client.post(f"/api/v1/nodes/{node_id}/reboot")
         response.raise_for_status()
         return response.json()
 
     def node_boot(self, node_id: str) -> Dict[str, Any]:
         """Boot compute node (`PUT /api/v1/nodes/[id]/boot`)."""
-        target_id = self.resolve_node_id(node_id)
-        response = self._client.put(f"/api/v1/nodes/{target_id}/boot")
+        if not node_id:
+            raise ValueError("Node ID is required")
+        response = self._client.put(f"/api/v1/nodes/{node_id}/boot")
         response.raise_for_status()
         return response.json()
 
@@ -460,7 +479,8 @@ class NodePickClient:
         version: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Attach a public IP address (IPv4 or IPv6) to a node (`POST /api/v1/nodes/[id]/network/ip`)."""
-        target_id = self.resolve_node_id(node_id)
+        if not node_id:
+            raise ValueError("Node ID is required")
         target_ip = ip
         if version == 6:
             if target_ip in ("auto", "auto-ipv4"):
@@ -476,7 +496,7 @@ class NodePickClient:
                 target_ip = "auto"
 
         payload = {"ip": target_ip}
-        response = self._client.post(f"/api/v1/nodes/{target_id}/network/ip", json=payload)
+        response = self._client.post(f"/api/v1/nodes/{node_id}/network/ip", json=payload)
         response.raise_for_status()
         return response.json()
 
@@ -489,11 +509,12 @@ class NodePickClient:
         version: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Detach a public IP address from a node (`DELETE /api/v1/nodes/[id]/network/ip`)."""
-        target_id = self.resolve_node_id(node_id)
+        if not node_id:
+            raise ValueError("Node ID is required")
         target_ip = ip
         if target_ip is None and version == 6:
             try:
-                details = self.node_get_details(target_id)
+                details = self.node_get_details(node_id)
                 connect = details.get("connect") or {}
                 candidate = connect.get("publicIpv6") or connect.get("ipv6")
                 if candidate:
@@ -502,7 +523,7 @@ class NodePickClient:
                 pass
         elif isinstance(target_ip, str) and target_ip.strip().lower() in ("ipv6", "v6", "auto-ipv6", "6"):
             try:
-                details = self.node_get_details(target_id)
+                details = self.node_get_details(node_id)
                 connect = details.get("connect") or {}
                 candidate = connect.get("publicIpv6") or connect.get("ipv6")
                 if candidate:
@@ -511,7 +532,7 @@ class NodePickClient:
                 pass
 
         params = {"ip": target_ip} if target_ip else None
-        response = self._client.delete(f"/api/v1/nodes/{target_id}/network/ip", params=params)
+        response = self._client.delete(f"/api/v1/nodes/{node_id}/network/ip", params=params)
         response.raise_for_status()
         return response.json()
 

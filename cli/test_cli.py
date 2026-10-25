@@ -44,16 +44,33 @@ class TestCliCommands(unittest.TestCase):
         self.assertNotIn("[x>=10]", res_create.output)
 
     def test_node_get_help(self):
-        result = runner.invoke(app, ["node", "get", "--help"])
+        result = runner.invoke(app, ["node", "get", "--help"], env={"COLUMNS": "160"})
         self.assertEqual(result.exit_code, 0)
         self.assertIn("Get details of a specific node", result.output)
+        self.assertIn("Node ID (UUID)", result.output)
+
+        res_del = runner.invoke(app, ["node", "delete", "--help"], env={"COLUMNS": "160"})
+        self.assertEqual(res_del.exit_code, 0)
+        self.assertIn("Node ID (UUID) to delete", res_del.output)
+
+        res_boot = runner.invoke(app, ["node", "boot", "--help"], env={"COLUMNS": "160"})
+        self.assertEqual(res_boot.exit_code, 0)
+        self.assertIn("Node ID (UUID) to boot", res_boot.output)
+
+        res_reboot = runner.invoke(app, ["node", "reboot", "--help"], env={"COLUMNS": "160"})
+        self.assertEqual(res_reboot.exit_code, 0)
+        self.assertIn("Node ID (UUID) to reboot", res_reboot.output)
+
+        res_shut = runner.invoke(app, ["node", "shutdown", "--help"], env={"COLUMNS": "160"})
+        self.assertEqual(res_shut.exit_code, 0)
+        self.assertIn("Node ID (UUID) to shut down", res_shut.output)
 
     def test_node_delete_not_found(self):
         from unittest.mock import patch, MagicMock
         mock_client = MagicMock()
-        mock_client.node_delete.side_effect = ValueError("Node not found: 'dev'")
+        mock_client.node_delete.side_effect = ValueError("Node not found: 'node-999'")
         with patch("nodepick_cli.commands.node.get_client", return_value=mock_client):
-            result = runner.invoke(app, ["node", "delete", "dev"])
+            result = runner.invoke(app, ["node", "delete", "node-999"])
             self.assertEqual(result.exit_code, 1)
             self.assertIn("Node not found", result.output)
 
@@ -580,6 +597,20 @@ class TestCliCommands(unittest.TestCase):
                 host_id=None,
             )
 
+            # Test --disk alias
+            mock_client.node_create.reset_mock()
+            result_disk = runner.invoke(app, ["node", "create", "--name", "my-node-disk", "--disk", "40"])
+            self.assertEqual(result_disk.exit_code, 0)
+            mock_client.node_create.assert_called_once_with(
+                memory=1,
+                cpu=1,
+                display_name="my-node-disk",
+                storage_gb=40,
+                vpc=None,
+                region=None,
+                host_id=None,
+            )
+
             mock_client.node_create.reset_mock()
             result_combo = runner.invoke(app, ["node", "create", "-n", "combo-node", "-c", "2", "-m", "4", "-s", "50", "-r", "us-west-1"])
             self.assertEqual(result_combo.exit_code, 0)
@@ -714,31 +745,31 @@ class TestCliCommands(unittest.TestCase):
         mock_client.node_attach_ip.return_value = {"status": "attached", "ip": "1.2.3.4/26", "ipVersion": 4}
         mock_client.node_detach_ip.return_value = {"status": "detached"}
         with patch("nodepick_cli.commands.node.get_client", return_value=mock_client):
-            # Standard: np node attach-ip dev
-            res1 = runner.invoke(app, ["node", "attach-ip", "dev"])
+            # Standard: np node attach-ip node-123
+            res1 = runner.invoke(app, ["node", "attach-ip", "node-123"])
             self.assertEqual(res1.exit_code, 0)
-            self.assertIn("Public IPv4 attached to node dev", res1.output)
+            self.assertIn("Public IPv4 attached to node node-123", res1.output)
             self.assertIn("1.2.3.4/26", res1.output)
-            mock_client.node_attach_ip.assert_called_with("dev", ip="auto")
+            mock_client.node_attach_ip.assert_called_with("node-123", ip="auto")
 
-            # Inverted: np node dev attach-ip
-            res2 = runner.invoke(app, ["node", "dev", "attach-ip"])
+            # Inverted: np node node-123 attach-ip
+            res2 = runner.invoke(app, ["node", "node-123", "attach-ip"])
             self.assertEqual(res2.exit_code, 0)
-            self.assertIn("Public IPv4 attached to node dev", res2.output)
+            self.assertIn("Public IPv4 attached to node node-123", res2.output)
 
-            # Specific IPv4: np node attach-ip dev --ip 1.2.3.4
-            res_spec = runner.invoke(app, ["node", "attach-ip", "dev", "--ip", "1.2.3.4"])
+            # Specific IPv4: np node attach-ip node-123 --ip 1.2.3.4
+            res_spec = runner.invoke(app, ["node", "attach-ip", "node-123", "--ip", "1.2.3.4"])
             self.assertEqual(res_spec.exit_code, 0)
-            mock_client.node_attach_ip.assert_called_with("dev", ip="1.2.3.4")
+            mock_client.node_attach_ip.assert_called_with("node-123", ip="1.2.3.4")
 
-            # Detach: np node detach-ip dev and np node dev detach-ip
-            res3 = runner.invoke(app, ["node", "detach-ip", "dev"])
+            # Detach: np node detach-ip node-123 and np node node-123 detach-ip
+            res3 = runner.invoke(app, ["node", "detach-ip", "node-123"])
             self.assertEqual(res3.exit_code, 0)
-            self.assertIn("Public IPv4 detached from node dev", res3.output)
+            self.assertIn("Public IPv4 detached from node node-123", res3.output)
 
-            res4 = runner.invoke(app, ["node", "dev", "detach-ip"])
+            res4 = runner.invoke(app, ["node", "node-123", "detach-ip"])
             self.assertEqual(res4.exit_code, 0)
-            self.assertIn("Public IPv4 detached from node dev", res4.output)
+            self.assertIn("Public IPv4 detached from node node-123", res4.output)
 
     def test_node_attach_and_detach_ip_ipv6(self):
         from unittest.mock import patch, MagicMock
@@ -749,35 +780,35 @@ class TestCliCommands(unittest.TestCase):
             "connect": {"publicIpv6": "2001:470::1/64"}
         }
         with patch("nodepick_cli.commands.node.get_client", return_value=mock_client):
-            # Standard with --ip auto-ipv6: np node attach-ip dev --ip auto-ipv6
-            res1 = runner.invoke(app, ["node", "attach-ip", "dev", "--ip", "auto-ipv6"])
+            # Standard with --ip auto-ipv6: np node attach-ip node-123 --ip auto-ipv6
+            res1 = runner.invoke(app, ["node", "attach-ip", "node-123", "--ip", "auto-ipv6"])
             self.assertEqual(res1.exit_code, 0)
-            self.assertIn("Public IPv6 attached to node dev", res1.output)
-            mock_client.node_attach_ip.assert_called_with("dev", ip="auto-ipv6")
+            self.assertIn("Public IPv6 attached to node node-123", res1.output)
+            mock_client.node_attach_ip.assert_called_with("node-123", ip="auto-ipv6")
 
-            # Inverted with --ip ipv6: np node dev attach-ip --ip ipv6
-            res2 = runner.invoke(app, ["node", "dev", "attach-ip", "--ip", "ipv6"])
+            # Inverted with --ip ipv6: np node node-123 attach-ip --ip ipv6
+            res2 = runner.invoke(app, ["node", "node-123", "attach-ip", "--ip", "ipv6"])
             self.assertEqual(res2.exit_code, 0)
-            self.assertIn("Public IPv6 attached to node dev", res2.output)
+            self.assertIn("Public IPv6 attached to node node-123", res2.output)
 
-            # Auto-detected IPv6 address string: np node attach-ip dev --ip 2001:470::1
-            res_addr = runner.invoke(app, ["node", "attach-ip", "dev", "--ip", "2001:470::1"])
+            # Auto-detected IPv6 address string: np node attach-ip node-123 --ip 2001:470::1
+            res_addr = runner.invoke(app, ["node", "attach-ip", "node-123", "--ip", "2001:470::1"])
             self.assertEqual(res_addr.exit_code, 0)
-            mock_client.node_attach_ip.assert_called_with("dev", ip="2001:470::1")
+            mock_client.node_attach_ip.assert_called_with("node-123", ip="2001:470::1")
 
             # Verify --ipv6 is no longer an option on attach-ip
-            res_no_opt = runner.invoke(app, ["node", "attach-ip", "dev", "--ipv6"])
+            res_no_opt = runner.invoke(app, ["node", "attach-ip", "node-123", "--ipv6"])
             self.assertNotEqual(res_no_opt.exit_code, 0)
             self.assertIn("No such option: --ipv6", res_no_opt.output)
 
-            # Detach IPv6: np node detach-ip dev --ipv6 and np node dev detach-ip --ipv6
-            res3 = runner.invoke(app, ["node", "detach-ip", "dev", "--ipv6"])
+            # Detach IPv6: np node detach-ip node-123 --ipv6 and np node node-123 detach-ip --ipv6
+            res3 = runner.invoke(app, ["node", "detach-ip", "node-123", "--ipv6"])
             self.assertEqual(res3.exit_code, 0)
-            self.assertIn("Public IPv6 detached from node dev", res3.output)
+            self.assertIn("Public IPv6 detached from node node-123", res3.output)
 
-            res4 = runner.invoke(app, ["node", "dev", "detach-ip", "--ipv6"])
+            res4 = runner.invoke(app, ["node", "node-123", "detach-ip", "--ipv6"])
             self.assertEqual(res4.exit_code, 0)
-            self.assertIn("Public IPv6 detached from node dev", res4.output)
+            self.assertIn("Public IPv6 detached from node node-123", res4.output)
 
 
 if __name__ == "__main__":

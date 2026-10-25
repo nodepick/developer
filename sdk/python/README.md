@@ -44,11 +44,11 @@ from nodepick import NodePickClient
 client = NodePickClient(api_key="your-developer-api-key", base_url="https://api.nodepick.ai")
 
 with client:
-    # 1. Create a compute node
+    # 1. Create a compute node (memory and storage in GB)
     node = client.node_create(
-        memory=1024 * 1024 * 1024,
+        memory=1,       # RAM in GB (min: 1)
+        storage_gb=10,  # Disk storage in GB (min: 10)
         cpu=2,
-        network_type="public",
         display_name="pqc-agent-sandbox"
     )
     node_id = node["id"]

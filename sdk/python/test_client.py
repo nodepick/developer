@@ -25,6 +25,7 @@ class TestNodepickClient(unittest.TestCase):
         payload = call_args[1]["json"]
         self.assertEqual(payload["memory"], 1)
         self.assertEqual(payload["cpu"], 1)
+        self.assertEqual(payload["storageGb"], 10)
         self.assertEqual(payload["networkType"], "private")
         self.assertEqual(payload["systemId"], "custom-host-id")
         mock_client.get.assert_not_called()
@@ -51,7 +52,45 @@ class TestNodepickClient(unittest.TestCase):
         post_payload = mock_client.post.call_args[1]["json"]
         self.assertNotIn("systemId", post_payload)
         self.assertEqual(post_payload["cpu"], 2)
-        self.assertEqual(post_payload["memory"], 1024 * 1024 * 1024)
+        # Normalized to 1 GB when passed as bytes
+        self.assertEqual(post_payload["memory"], 1)
+        self.assertEqual(post_payload["storageGb"], 10)
+        client.close()
+
+    @patch("httpx.Client")
+    def test_node_create_requires_and_sends_memory_and_disk_in_gb(self, mock_client_cls):
+        mock_client = mock_client_cls.return_value
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"vm": {"id": "vm-gb-123"}}
+        mock_resp.raise_for_status = MagicMock()
+        mock_client.post.return_value = mock_resp
+
+        client = NodePickClient(api_key="test-key")
+
+        # 1. Default memory and storage in GB
+        client.node_create()
+        p1 = mock_client.post.call_args[1]["json"]
+        self.assertEqual(p1["memory"], 1)
+        self.assertEqual(p1["storageGb"], 10)
+
+        # 2. Explicit memory and storage_gb in GB
+        client.node_create(memory=2, storage_gb=20)
+        p2 = mock_client.post.call_args[1]["json"]
+        self.assertEqual(p2["memory"], 2)
+        self.assertEqual(p2["storageGb"], 20)
+
+        # 3. Explicit disk alias in GB
+        client.node_create(memory=4, disk=30)
+        p3 = mock_client.post.call_args[1]["json"]
+        self.assertEqual(p3["memory"], 4)
+        self.assertEqual(p3["storageGb"], 30)
+
+        # 4. Explicit storage alias in GB
+        client.node_create(memory=8, storage=50)
+        p4 = mock_client.post.call_args[1]["json"]
+        self.assertEqual(p4["memory"], 8)
+        self.assertEqual(p4["storageGb"], 50)
+
         client.close()
 
     @patch("httpx.Client")
@@ -176,42 +215,41 @@ class TestNodepickClient(unittest.TestCase):
 
         client = NodePickClient(api_key="test-key")
 
-        with patch.object(client, "node_list", return_value=[{"vm_uuid": "node-uuid-123"}]):
-            # Attach default auto
-            attach_res = client.node_attach_ip("node-uuid-123")
-            self.assertEqual(attach_res["status"], "attached")
-            self.assertEqual(attach_res["ipVersion"], 4)
-            mock_client.post.assert_called_once_with(
-                "/api/v1/nodes/node-uuid-123/network/ip",
-                json={"ip": "auto"}
-            )
+        # Attach default auto
+        attach_res = client.node_attach_ip("node-uuid-123")
+        self.assertEqual(attach_res["status"], "attached")
+        self.assertEqual(attach_res["ipVersion"], 4)
+        mock_client.post.assert_called_once_with(
+            "/api/v1/nodes/node-uuid-123/network/ip",
+            json={"ip": "auto"}
+        )
 
-            # Attach auto-ipv6 via string
-            client.node_attach_ip("node-uuid-123", ip="auto-ipv6")
-            self.assertEqual(mock_client.post.call_args[1]["json"], {"ip": "auto-ipv6"})
+        # Attach auto-ipv6 via string
+        client.node_attach_ip("node-uuid-123", ip="auto-ipv6")
+        self.assertEqual(mock_client.post.call_args[1]["json"], {"ip": "auto-ipv6"})
 
-            # Auto-detect via ip="ipv6"
-            client.attach_ip("node-uuid-123", ip="ipv6")
-            self.assertEqual(mock_client.post.call_args[1]["json"], {"ip": "auto-ipv6"})
+        # Auto-detect via ip="ipv6"
+        client.attach_ip("node-uuid-123", ip="ipv6")
+        self.assertEqual(mock_client.post.call_args[1]["json"], {"ip": "auto-ipv6"})
 
-            # Auto-detect via version=6
-            client.attach_ip("node-uuid-123", version=6)
-            self.assertEqual(mock_client.post.call_args[1]["json"], {"ip": "auto-ipv6"})
+        # Auto-detect via version=6
+        client.attach_ip("node-uuid-123", version=6)
+        self.assertEqual(mock_client.post.call_args[1]["json"], {"ip": "auto-ipv6"})
 
-            # Detach IP
-            detach_res = client.detach_ip("node-uuid-123")
-            self.assertEqual(detach_res["status"], "detached")
-            mock_client.delete.assert_called_with(
-                "/api/v1/nodes/node-uuid-123/network/ip",
-                params=None
-            )
+        # Detach IP
+        detach_res = client.detach_ip("node-uuid-123")
+        self.assertEqual(detach_res["status"], "detached")
+        mock_client.delete.assert_called_with(
+            "/api/v1/nodes/node-uuid-123/network/ip",
+            params=None
+        )
 
-            # Detach specific IPv6
-            client.detach_ip("node-uuid-123", ip="2001:470::1")
-            mock_client.delete.assert_called_with(
-                "/api/v1/nodes/node-uuid-123/network/ip",
-                params={"ip": "2001:470::1"}
-            )
+        # Detach specific IPv6
+        client.detach_ip("node-uuid-123", ip="2001:470::1")
+        mock_client.delete.assert_called_with(
+            "/api/v1/nodes/node-uuid-123/network/ip",
+            params={"ip": "2001:470::1"}
+        )
 
         client.close()
 
@@ -334,24 +372,26 @@ class TestNodepickClient(unittest.TestCase):
         client = NodePickClient(api_key="test-key")
         
         # Act
-        with patch.object(client, "node_list", return_value=[{"vm_uuid": "vm-123"}]):
-            res = client.node_delete("vm-123")
-            
-            # Assert
-            self.assertEqual(res["status"], "deleted")
-            mock_client.delete.assert_called_once_with("/api/v1/nodes/vm-123")
-            # Verify no subsequent GET requests were made
-            mock_client.get.assert_not_called()
+        res = client.node_delete("vm-123")
+        
+        # Assert
+        self.assertEqual(res["status"], "deleted")
+        mock_client.delete.assert_called_once_with("/api/v1/nodes/vm-123")
+        # Verify no subsequent GET requests were made
+        mock_client.get.assert_not_called()
             
         client.close()
 
     @patch("httpx.Client")
-    def test_node_not_found_raises_error(self, mock_client_cls):
+    def test_node_empty_id_raises_error(self, mock_client_cls):
         client = NodePickClient(api_key="test-key")
-        with patch.object(client, "node_list", return_value=[{"display_name": "other-node", "vm_uuid": "uuid-999"}]):
-            with self.assertRaises(ValueError) as ctx:
-                client.node_delete("dev")
-            self.assertIn("Node not found", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            client.node_delete("")
+        self.assertIn("Node ID is required", str(ctx.exception))
+
+        with self.assertRaises(ValueError) as ctx2:
+            client.node_get_details("")
+        self.assertIn("Node ID is required", str(ctx2.exception))
         client.close()
 
     @patch("httpx.Client")

@@ -88,7 +88,7 @@ def _render_nodes_table(nodes, client=None):
 
 @app.command("boot")
 def node_boot(
-    node_id: str = typer.Argument(..., help="Node ID or display name to boot"),
+    node_id: str = typer.Argument(..., help="Node ID (UUID) to boot"),
 ):
     """Boot a node."""
     client = get_client()
@@ -126,7 +126,7 @@ def node_create(
     display_name: Optional[str] = typer.Option(None, "--name", "-n", help="Display name for the node"),
     cpu: int = typer.Option(1, "--cpu", "-c", callback=_validate_cpu, help="Number of vCPUs (min: 1)"),
     memory: int = typer.Option(1, "--memory", "-m", callback=_validate_memory, help="Memory size in GB (min: 1)"),
-    storage_gb: int = typer.Option(10, "--storage", "-s", callback=_validate_storage, help="Disk storage in GB (min: 10)"),
+    storage_gb: int = typer.Option(10, "--storage", "--disk", "-s", callback=_validate_storage, help="Disk storage in GB (min: 10)"),
     vpc: Optional[str] = typer.Option(None, "--vpc", help="VPC network ID or name to deploy node into"),
     region: Optional[str] = typer.Option(None, "--region", "-r", help="Target region or datacenter (e.g. us-west-1, fmt1)"),
     host_id: Optional[str] = typer.Option(None, "--host", "--host-id", "--system-id", help="Target Host ID to deploy onto"),
@@ -154,7 +154,7 @@ def node_create(
 
 @app.command("attach-ip")
 def node_attach_ip(
-    node_id: str = typer.Argument(..., help="Node ID or display name"),
+    node_id: str = typer.Argument(..., help="Node ID (UUID)"),
     ip: str = typer.Option(
         "auto",
         "--ip",
@@ -186,7 +186,7 @@ def node_attach_ip(
 
 @app.command("detach-ip")
 def node_detach_ip(
-    node_id: str = typer.Argument(..., help="Node ID or display name"),
+    node_id: str = typer.Argument(..., help="Node ID (UUID)"),
     ip: Optional[str] = typer.Option(None, "--ip", help="Specific public IP address to detach (auto-detected if omitted)"),
     ipv6: bool = typer.Option(False, "--ipv6", "-6", help="Detach public IPv6 address"),
 ):
@@ -227,7 +227,7 @@ def node_detach_ip(
 
 @app.command("delete")
 def node_delete(
-    node_id: str = typer.Argument(..., help="Node ID or display name to delete"),
+    node_id: str = typer.Argument(..., help="Node ID (UUID) to delete"),
 ):
     """Delete a compute node."""
     client = get_client()
@@ -256,16 +256,28 @@ def _render_node_details_table(node):
         ("SSH Connect", _extract_ssh_command(node)),
         ("CPU Cores", node.get("cpu")),
         (
-            "Memory (MB)",
-            round(node.get("memory_bytes") / (1024 * 1024))
-            if node.get("memory_bytes") is not None
-            else node.get("memory_mb"),
+            "Memory (GB)",
+            node.get("memory")
+            if node.get("memory") is not None
+            else (
+                round(node.get("memory_bytes") / (1024 * 1024 * 1024))
+                if node.get("memory_bytes") is not None
+                else (round(node.get("memory_mb") / 1024) if node.get("memory_mb") is not None else None)
+            ),
         ),
         (
             "Storage (GB)",
-            round(node.get("storage_bytes") / (1024 * 1024 * 1024))
-            if node.get("storage_bytes") is not None
-            else node.get("storage_gb"),
+            node.get("storage_gb")
+            if node.get("storage_gb") is not None
+            else (
+                node.get("storageGb")
+                if node.get("storageGb") is not None
+                else (
+                    round(node.get("storage_bytes") / (1024 * 1024 * 1024))
+                    if node.get("storage_bytes") is not None
+                    else None
+                )
+            ),
         ),
         ("Region", node.get("region")),
     ]
@@ -277,7 +289,7 @@ def _render_node_details_table(node):
 
 @app.command("get")
 def node_get(
-    node_id: str = typer.Argument(..., help="Node ID or display name"),
+    node_id: str = typer.Argument(..., help="Node ID (UUID)"),
     format: OutputFormat = typer.Option(
         OutputFormat.TABLE,
         "--format", "-f",
@@ -316,7 +328,7 @@ def node_list(
 
 @app.command("reboot")
 def node_reboot(
-    node_id: str = typer.Argument(..., help="Node ID or display name to reboot"),
+    node_id: str = typer.Argument(..., help="Node ID (UUID) to reboot"),
 ):
     """Reboot a node."""
     client = get_client()
@@ -330,7 +342,7 @@ def node_reboot(
 
 @app.command("shutdown")
 def node_shutdown(
-    node_id: str = typer.Argument(..., help="Node ID or display name to shut down"),
+    node_id: str = typer.Argument(..., help="Node ID (UUID) to shut down"),
 ):
     """Gracefully shut down a node."""
     client = get_client()
