@@ -94,7 +94,7 @@ def network_create(
 
 @app.command("get")
 def network_get(
-    vpc_id: str = typer.Argument(..., help="VPC Network ID or name"),
+    vpc_id: str = typer.Argument(..., help="VPC Network ID"),
     format: OutputFormat = typer.Option(
         OutputFormat.TABLE,
         "--format", "-f",
@@ -114,7 +114,7 @@ def network_get(
 
 @app.command("delete")
 def network_delete(
-    vpc_id: str = typer.Argument(..., help="VPC Network ID or name to delete"),
+    vpc_id: str = typer.Argument(..., help="VPC Network ID to delete"),
 ):
     """Delete an organization VPC network."""
     client = get_client()

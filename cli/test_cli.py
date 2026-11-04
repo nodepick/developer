@@ -529,6 +529,20 @@ class TestCliCommands(unittest.TestCase):
                 host_id=None,
             )
 
+            # 1b. Create with specific VPC ID: np node create --vpc vpc-1009-xh9rdu -n dev2
+            mock_client.node_create.reset_mock()
+            result_vpc_id = runner.invoke(app, ["node", "create", "--vpc", "vpc-1009-xh9rdu", "-n", "dev2"])
+            self.assertEqual(result_vpc_id.exit_code, 0)
+            mock_client.node_create.assert_called_once_with(
+                memory=1,
+                cpu=1,
+                display_name="dev2",
+                storage_gb=10,
+                vpc="vpc-1009-xh9rdu",
+                region=None,
+                host_id=None,
+            )
+
             # 2. Create with custom --memory 2
             mock_client.node_create.reset_mock()
             result_mem = runner.invoke(app, ["node", "create", "--name", "my-node-2", "--memory", "2"])

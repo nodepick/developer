@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## [0.1.6] - 2026-11-04
+
+### Changed
+- Removed client-side VPC resolution loop (`resolve_vpc_id`) on node creation, VPC details retrieval (`vpc_get`), and VPC deletion (`vpc_delete`), eliminating redundant `GET /api/v1/networking` list requests.
+- Node creation directly uses the specified VPC ID (e.g. `vpc-1009-xh9rdu` or UUID) to deploy nodes immediately, letting the backend API validate VPC ownership and provisioning criteria.
+- Updated CLI `--vpc` option help to specify "VPC network ID to deploy node into".
+
 ## [0.1.5] - 2026-10-25
 
 ### Added

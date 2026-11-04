@@ -94,18 +94,8 @@ class TestNodepickClient(unittest.TestCase):
         client.close()
 
     @patch("httpx.Client")
-    def test_node_create_with_vpc_resolution(self, mock_client_cls):
+    def test_node_create_with_vpc_id_bypasses_network_resolution(self, mock_client_cls):
         mock_client = mock_client_cls.return_value
-
-        # Mock GET /api/v1/networking to resolve VPC name
-        mock_vpc_resp = MagicMock()
-        mock_vpc_resp.json.return_value = {
-            "networks": [
-                {"id": "vpc-uuid-456", "name": "production-net"}
-            ]
-        }
-        mock_vpc_resp.raise_for_status = MagicMock()
-        mock_client.get.return_value = mock_vpc_resp
 
         mock_post_resp = MagicMock()
         mock_post_resp.json.return_value = {"vm": {"id": "vm-vpc-123"}}
@@ -114,20 +104,23 @@ class TestNodepickClient(unittest.TestCase):
 
         client = NodePickClient(api_key="test-key")
 
-        # 1. Using vpc name string
-        client.node_create(vpc="production-net", system_id="host-1")
+        # 1. Using vpc ID string (e.g. vpc-1009-xh9rdu)
+        client.node_create(vpc="vpc-1009-xh9rdu", system_id="host-1")
         post_payload = mock_client.post.call_args[1]["json"]
-        self.assertEqual(post_payload["networkId"], "vpc-uuid-456")
+        self.assertEqual(post_payload["networkId"], "vpc-1009-xh9rdu")
+        mock_client.get.assert_not_called()
 
         # 2. Using direct UUID string
         client.node_create(network_id="a90f1e84-180b-4866-9aa2-947ca793a39e", system_id="host-1")
         post_payload = mock_client.post.call_args[1]["json"]
         self.assertEqual(post_payload["networkId"], "a90f1e84-180b-4866-9aa2-947ca793a39e")
+        mock_client.get.assert_not_called()
 
         # 3. Using dict object
         client.node_create(vpc={"id": "vpc-dict-789"}, system_id="host-1")
         post_payload = mock_client.post.call_args[1]["json"]
         self.assertEqual(post_payload["networkId"], "vpc-dict-789")
+        mock_client.get.assert_not_called()
 
         client.close()
 

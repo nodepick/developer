@@ -7,7 +7,7 @@ if not logger.handlers:
     logger.addHandler(logging.NullHandler())
     logger.setLevel(logging.WARNING)
 
-__version__ = "0.1.5"
+__version__ = "0.1.6"
 
 from .client import NodePickClient
 from .mcp import NodepickMCPClient

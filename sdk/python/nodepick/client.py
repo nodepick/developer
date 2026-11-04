@@ -226,7 +226,7 @@ class NodePickClient:
     # --- VPC Networks Endpoints ---
 
     def resolve_vpc_id(self, vpc_identifier: Union[str, Dict[str, Any]]) -> str:
-        """Resolve a VPC network ID from a UUID, name, or VPC dictionary."""
+        """Resolve a VPC network ID from a VPC ID string or VPC dictionary."""
         if isinstance(vpc_identifier, dict):
             vid = vpc_identifier.get("id") or vpc_identifier.get("network_id")
             if vid:
@@ -236,19 +236,7 @@ class NodePickClient:
         if not vpc_identifier:
             raise ValueError("VPC identifier cannot be empty")
 
-        ident = str(vpc_identifier).strip()
-        try:
-            uuid.UUID(ident)
-            return ident
-        except (ValueError, AttributeError):
-            pass
-
-        networks = self.vpc_list()
-        for net in networks:
-            if net.get("name") == ident or net.get("id") == ident:
-                return str(net.get("id"))
-
-        raise ValueError(f"VPC network not found: '{ident}'")
+        return str(vpc_identifier).strip()
 
     def vpc_list(self) -> List[Dict[str, Any]]:
         """List organization VPC networks (`GET /api/v1/networking`)."""
@@ -307,16 +295,20 @@ class NodePickClient:
 
     def vpc_get(self, vpc_id: str) -> Dict[str, Any]:
         """Get VPC network details (`GET /api/v1/networking/[id]`)."""
-        resolved_id = self.resolve_vpc_id(vpc_id)
-        response = self._client.get(f"/api/v1/networking/{resolved_id}")
+        if not vpc_id:
+            raise ValueError("VPC ID is required")
+        target_id = vpc_id.get("id") if isinstance(vpc_id, dict) else str(vpc_id).strip()
+        response = self._client.get(f"/api/v1/networking/{target_id}")
         response.raise_for_status()
         data = response.json()
         return data.get("network", data) if isinstance(data, dict) else data
 
     def vpc_delete(self, vpc_id: str) -> Dict[str, Any]:
         """Delete an organization VPC network (`DELETE /api/v1/networking/[id]`)."""
-        resolved_id = self.resolve_vpc_id(vpc_id)
-        response = self._client.delete(f"/api/v1/networking/{resolved_id}")
+        if not vpc_id:
+            raise ValueError("VPC ID is required")
+        target_id = vpc_id.get("id") if isinstance(vpc_id, dict) else str(vpc_id).strip()
+        response = self._client.delete(f"/api/v1/networking/{target_id}")
         response.raise_for_status()
         return response.json()
 
@@ -385,10 +377,21 @@ class NodePickClient:
             self._validate_region(region)
             payload["region"] = region
 
-        # Resolve VPC network if specified
+        # Target VPC network if specified
         target_vpc = network_id or vpc_id or vpc
         if target_vpc is not None:
-            payload["networkId"] = self.resolve_vpc_id(target_vpc)
+            if isinstance(target_vpc, dict):
+                vid = target_vpc.get("id") or target_vpc.get("network_id")
+                if not vid:
+                    raise ValueError("VPC dictionary missing 'id'")
+                payload["networkId"] = str(vid)
+            elif isinstance(target_vpc, str):
+                target_str = target_vpc.strip()
+                if not target_str:
+                    raise ValueError("VPC identifier cannot be empty")
+                payload["networkId"] = target_str
+            else:
+                payload["networkId"] = str(target_vpc)
 
         # Set systemId if explicitly specified; otherwise upstream scheduler selects host
         target_host = system_id or host_id

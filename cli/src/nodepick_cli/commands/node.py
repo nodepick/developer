@@ -127,7 +127,7 @@ def node_create(
     cpu: int = typer.Option(1, "--cpu", "-c", callback=_validate_cpu, help="Number of vCPUs (min: 1)"),
     memory: int = typer.Option(1, "--memory", "-m", callback=_validate_memory, help="Memory size in GB (min: 1)"),
     storage_gb: int = typer.Option(10, "--storage", "--disk", "-s", callback=_validate_storage, help="Disk storage in GB (min: 10)"),
-    vpc: Optional[str] = typer.Option(None, "--vpc", help="VPC network ID or name to deploy node into"),
+    vpc: Optional[str] = typer.Option(None, "--vpc", help="VPC network ID to deploy node into"),
     region: Optional[str] = typer.Option(None, "--region", "-r", help="Target region or datacenter (e.g. us-west-1, fmt1)"),
     host_id: Optional[str] = typer.Option(None, "--host", "--host-id", "--system-id", help="Target Host ID to deploy onto"),
 ):
