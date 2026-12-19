@@ -1,5 +1,25 @@
 # CHANGELOG.md
 
+## [0.2.1] - 2026-12-13
+
+### Added
+- Added `np ssh <node>` (and `np node ssh <node>`) to connect directly to compute nodes using a freshly minted short-lived OpenSSH user certificate from `POST /api/v1/nodes/{id}/ssh` with a local ephemeral Ed25519 keypair, alongside `-i / --identity` for static SSH keys.
+- Added `NodePickClient.node_ssh_cert()` (`nodepick.node_ssh_cert`) in the Python SDK for `POST /api/v1/nodes/{id}/ssh`.
+
+## [0.2.0] - 2026-11-14
+
+### Added
+- Added `np ai configure` to auto-detect installed AI agents (`antigravity`, `claude`, `codex`, `opencode`), install the bundled `nodepick` SSH-first operational skill (`SKILL.md`), and sync locally registered `mcpd` servers (`--agent`, `--skill`, `--mcp`, `--dry-run`, `--delete`).
+- Added `np ai mcp add <node_id>` to capture and store per-node `X-MCP-Key` credentials in the OS keyring (`nodepick-cli` / `mcp_key:<node_id>`) via SSH (`sudo cat /usr/local/etc/mcpd.conf`) by default, `--from-ask` (masked prompt), `--from-stdin`, or `NODEPICK_MCP_KEY`.
+- Added `np ai mcp list` and `np ai mcp remove` for inspecting and pruning locally registered `mcpd` nodes.
+- Added automatic cleanup of per-node `X-MCP-Key` keyring secrets, `~/.nodepick/config.json` entries, and agent MCP configurations on `np node delete <node_id>`.
+
+### Changed
+- Removed all `mcpApiKey` lookups from `GET /api/v1/nodes/{id}` in both the CLI and Python SDK (`NodepickMCPClient` / `NodePickClient.mcp`).
+- Renamed the MCP authentication header from `X-API-Key` to `X-MCP-Key` across all agent adapters and `NodepickMCPClient`.
+- Updated default MCP endpoint derivation: `https://<public_ip>:8000` when a public IP is attached, and `https://<forward_host>:<3rd_port>` when using a private IP via host port forwards.
+- Removed `np ai mcp configure` in favor of `np ai configure` and `np ai mcp add/list/remove`.
+
 ## [0.1.6] - 2026-11-04
 
 ### Changed

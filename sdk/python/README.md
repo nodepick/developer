@@ -54,9 +54,13 @@ with client:
     node_id = node["id"]
     print(f"Created node: {node_id}")
 
-    # 2. Get node details (including VMM status, SSH options, and MCP configuration)
+    # 2. Get node details (including VMM status, SSH options, and network forwards)
     details = client.node_get_details(node_id)
     print("Node details:", details)
+
+    # 2b. Mint a fresh short-lived OpenSSH user certificate (POST /api/v1/nodes/{id}/ssh)
+    cert = client.node_ssh_cert(node_id, ttl_seconds=300)
+    print("SSH cert host/port:", cert["host"], cert["port"])
 
     # 3. List all active nodes
     nodes = client.node_list()

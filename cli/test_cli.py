@@ -127,6 +127,24 @@ class TestCliCommands(unittest.TestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("No such option", result.output)
 
+    def _fake_keyring_patches(self, store: dict):
+        from unittest.mock import patch
+
+        def fake_set(service, key, val):
+            store[(service, key)] = val
+
+        def fake_get(service, key):
+            return store.get((service, key))
+
+        def fake_del(service, key):
+            store.pop((service, key), None)
+
+        return (
+            patch("keyring.set_password", side_effect=fake_set),
+            patch("keyring.get_password", side_effect=fake_get),
+            patch("keyring.delete_password", side_effect=fake_del),
+        )
+
     def test_ai_help(self):
         result = runner.invoke(app, ["--help"])
         self.assertEqual(result.exit_code, 0)
@@ -135,215 +153,361 @@ class TestCliCommands(unittest.TestCase):
 
         ai_result = runner.invoke(app, ["ai", "--help"])
         self.assertEqual(ai_result.exit_code, 0)
-        self.assertIn("[BETA]", ai_result.output)
+        self.assertIn("configure", ai_result.output)
         self.assertIn("mcp", ai_result.output)
 
     def test_ai_mcp_help(self):
         result = runner.invoke(app, ["ai", "mcp", "--help"])
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("configure", result.output)
+        self.assertIn("add", result.output)
+        self.assertIn("list", result.output)
+        self.assertIn("remove", result.output)
+        self.assertNotIn("configure", result.output)
 
-    def test_ai_mcp_configure_help(self):
-        result = runner.invoke(app, ["ai", "mcp", "configure", "--help"])
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn("agent", result.output)
-        self.assertIn("supported: antigravity", result.output)
-        self.assertIn("nodes", result.output)
-        self.assertIn("--insecure", result.output)
-        self.assertIn("--delete", result.output)
-
-    def test_ai_mcp_configure_unsupported_agent(self):
-        result = runner.invoke(app, ["ai", "mcp", "configure", "unsupported-agent", "dev"])
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn("Unsupported agent", result.output)
-
-    def test_ai_mcp_configure_single_node(self):
-        from unittest.mock import patch, MagicMock
+    def test_ai_configure_auto_detects_installed_agents_and_dedups_skills(self):
+        from unittest.mock import patch
         import tempfile
-        import json
+        import nodepick_cli.core.config as cfg_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
-            mock_client = MagicMock()
-            mock_client.node_get_details.return_value = {
-                "vm_uuid": "116e7171-7cbe-4797-bd92-dac551d8883e",
-                "display_name": "dev",
-                "connect": {
-                    "mcpUrl": "https://lax1-mg1.entic.net:10010",
-                    "mcpApiKey": "mcp-secret-key-123"
-                }
-            }
+            # Pretend antigravity, codex, and opencode are installed (not claude)
+            (tmppath / ".gemini" / "config").mkdir(parents=True)
+            (tmppath / ".codex").mkdir(parents=True)
+            (tmppath / ".config" / "opencode").mkdir(parents=True)
 
-            with patch("nodepick_cli.commands.ai.get_client", return_value=mock_client), \
-                 patch("pathlib.Path.home", return_value=tmppath):
-                result = runner.invoke(app, ["ai", "mcp", "configure", "antigravity", "dev"])
+            kr_store = {}
+            p1, p2, p3 = self._fake_keyring_patches(kr_store)
+            with p1, p2, p3, \
+                 patch.object(cfg_mod, "CONFIG_DIR", tmppath / ".nodepick"), \
+                 patch.object(cfg_mod, "CONFIG_FILE", tmppath / ".nodepick" / "config.json"), \
+                 patch("pathlib.Path.home", return_value=tmppath), \
+                 patch("shutil.which", return_value=None):
+                result = runner.invoke(app, ["ai", "configure"])
                 self.assertEqual(result.exit_code, 0)
-                self.assertIn("Configured MCP server 'dev'", result.output)
-                self.assertIn("Successfully configured 1 MCP server(s)", result.output)
+                self.assertIn("antigravity, codex, opencode", result.output)
 
-                # Verify files were created and updated with secure MCP config (HTTPS verification enabled by default)
-                mcp_config_file = tmppath / ".gemini" / "config" / "mcp_config.json"
-                self.assertTrue(mcp_config_file.exists())
-                with open(mcp_config_file, "r") as f:
-                    cfg = json.load(f)
-                    self.assertIn("dev", cfg["mcpServers"])
-                    self.assertEqual(cfg["mcpServers"]["dev"]["url"], "https://lax1-mg1.entic.net:10010")
-                    self.assertEqual(cfg["mcpServers"]["dev"]["serverUrl"], "https://lax1-mg1.entic.net:10010")
-                    self.assertEqual(cfg["mcpServers"]["dev"]["type"], "http")
-                    self.assertEqual(cfg["mcpServers"]["dev"]["transport"], "http")
-                    self.assertNotIn("insecure", cfg["mcpServers"]["dev"])
-                    self.assertNotIn("tls", cfg["mcpServers"]["dev"])
-                    self.assertEqual(cfg["mcpServers"]["dev"]["headers"]["X-API-Key"], "mcp-secret-key-123")
+                agy_skill = tmppath / ".gemini" / "config" / "skills" / "nodepick" / "SKILL.md"
+                shared_skill = tmppath / ".agents" / "skills" / "nodepick" / "SKILL.md"
+                claude_skill = tmppath / ".claude" / "skills" / "nodepick" / "SKILL.md"
+                self.assertTrue(agy_skill.exists())
+                self.assertTrue(shared_skill.exists())
+                self.assertFalse(claude_skill.exists())
+                skill_text = agy_skill.read_text(encoding="utf-8")
+                self.assertIn("name: nodepick", skill_text)
+                self.assertIn("BatchMode=yes", skill_text)
+                self.assertIn("setup a dev environment", skill_text)
+                self.assertIn("apt install git xfce4 xrdp xfce4-terminal dbus-x11 firefox", skill_text)
+                self.assertIn("head -c 8", skill_text)
+                self.assertIn("chpasswd", skill_text)
+                self.assertIn("apt install -y git firefox xfce4 xrdp xfce4-terminal dbus-x11", skill_text)
+                self.assertIn("curl -fsSL https://claude.ai/install.sh | bash", skill_text)
+                self.assertIn("curl -fsSL https://opencode.ai/v2/install | bash", skill_text)
+                self.assertIn("curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 bash", skill_text)
+                self.assertIn("curl -fsSL https://antigravity.google/cli/install.sh | bash", skill_text)
 
-    def test_ai_mcp_configure_insecure(self):
-        from unittest.mock import patch, MagicMock
-        import tempfile
-        import json
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmppath = Path(tmpdir)
-            mock_client = MagicMock()
-            mock_client.node_get_details.return_value = {
-                "vm_uuid": "116e7171-7cbe-4797-bd92-dac551d8883e",
-                "display_name": "dev",
-                "connect": {
-                    "mcpUrl": "https://lax1-mg1.entic.net:10010",
-                    "mcpApiKey": "mcp-secret-key-123"
-                }
-            }
-
-            with patch("nodepick_cli.commands.ai.get_client", return_value=mock_client), \
-                 patch("pathlib.Path.home", return_value=tmppath):
-                result = runner.invoke(app, ["ai", "mcp", "configure", "antigravity", "dev", "--insecure"])
-                self.assertEqual(result.exit_code, 0)
-                self.assertIn("Configured MCP server 'dev'", result.output)
-                self.assertIn("Successfully configured 1 MCP server(s)", result.output)
-
-                mcp_config_file = tmppath / ".gemini" / "config" / "mcp_config.json"
-                self.assertTrue(mcp_config_file.exists())
-                with open(mcp_config_file, "r") as f:
-                    cfg = json.load(f)
-                    self.assertIn("dev", cfg["mcpServers"])
-                    self.assertTrue(cfg["mcpServers"]["dev"]["insecure"])
-                    self.assertTrue(cfg["mcpServers"]["dev"]["insecureSkipVerify"])
-                    self.assertFalse(cfg["mcpServers"]["dev"]["rejectUnauthorized"])
-                    self.assertFalse(cfg["mcpServers"]["dev"]["verify"])
-                    self.assertTrue(cfg["mcpServers"]["dev"]["tls"]["insecure"])
-
-    def test_ai_mcp_configure_multiple_nodes(self):
-        from unittest.mock import patch, MagicMock
-        import tempfile
-        import json
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmppath = Path(tmpdir)
-            mock_client = MagicMock()
-
-            def mock_get_details(node_id):
-                if node_id == "dev":
-                    return {
-                        "display_name": "dev",
-                        "connect": {"mcpUrl": "https://lax1-mg1.entic.net:10010", "mcpApiKey": "key-dev"}
-                    }
-                elif node_id == "prod":
-                    return {
-                        "display_name": "prod",
-                        "connect": {"mcpUrl": "https://fmt1-sr3.entic.net:10010", "mcpApiKey": "key-prod"}
-                    }
-                return {}
-
-            mock_client.node_get_details.side_effect = mock_get_details
-
-            with patch("nodepick_cli.commands.ai.get_client", return_value=mock_client), \
-                 patch("pathlib.Path.home", return_value=tmppath):
-                result = runner.invoke(app, ["ai", "mcp", "configure", "antigravity", "dev", "prod"])
-                self.assertEqual(result.exit_code, 0)
-                self.assertIn("Configured MCP server 'dev'", result.output)
-                self.assertIn("Configured MCP server 'prod'", result.output)
-                self.assertIn("Successfully configured 2 MCP server(s)", result.output)
-
-                settings_file = tmppath / ".gemini" / "settings.json"
-                with open(settings_file, "r") as f:
-                    cfg = json.load(f)
-                    self.assertIn("dev", cfg["mcpServers"])
-                    self.assertIn("prod", cfg["mcpServers"])
-
-    def test_ai_mcp_configure_all_nodes(self):
-        from unittest.mock import patch, MagicMock
-        import tempfile
-        import json
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmppath = Path(tmpdir)
-            mock_client = MagicMock()
-            mock_client.node_list.return_value = [
-                {"vm_uuid": "node-1", "display_name": "node-1"},
-                {"vm_uuid": "node-2", "display_name": "node-2"},
-            ]
-            mock_client.node_get_details.side_effect = lambda n: {
-                "display_name": n,
-                "connect": {"mcpUrl": f"https://{n}.entic.net:10010"}
-            }
-
-            with patch("nodepick_cli.commands.ai.get_client", return_value=mock_client), \
-                 patch("pathlib.Path.home", return_value=tmppath):
-                result = runner.invoke(app, ["ai", "mcp", "configure", "antigravity"])
-                self.assertEqual(result.exit_code, 0)
-                self.assertIn("Successfully configured 2 MCP server(s)", result.output)
-
-    def test_ai_mcp_configure_delete_specific_node(self):
+    def test_ai_configure_explicit_agent_and_delete_preserves_unrelated_mcp(self):
         from unittest.mock import patch
         import tempfile
         import json
+        import tomlkit
+        import nodepick_cli.core.config as cfg_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
-            mcp_config_file = tmppath / ".gemini" / "config" / "mcp_config.json"
-            mcp_config_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(mcp_config_file, "w") as f:
-                json.dump({
-                    "mcpServers": {
-                        "dev": {"url": "https://dev.entic.net:10010"},
-                        "prod": {"url": "https://prod.entic.net:10010"}
+            # Pre-existing unrelated MCP servers for antigravity, claude, codex
+            agy_cfg = tmppath / ".gemini" / "config" / "mcp_config.json"
+            agy_cfg.parent.mkdir(parents=True, exist_ok=True)
+            agy_cfg.write_text(json.dumps({"mcpServers": {"github": {"url": "https://gh.local"}}}))
+
+            claude_cfg = tmppath / ".claude.json"
+            claude_cfg.write_text(json.dumps({"mcpServers": {"postgres": {"url": "https://pg.local"}}}))
+
+            codex_cfg = tmppath / ".codex" / "config.toml"
+            codex_cfg.parent.mkdir(parents=True, exist_ok=True)
+            codex_cfg.write_text("# user comment\nmodel = 'gpt-5'\n\n[mcp_servers.other]\nurl = 'https://other.local'\n")
+
+            np_dir = tmppath / ".nodepick"
+            np_dir.mkdir(parents=True, exist_ok=True)
+            (np_dir / "config.json").write_text(json.dumps({
+                "mcp_nodes": {
+                    "node-uuid-1": {
+                        "name": "dev-vm",
+                        "server_name": "dev-vm",
+                        "url": "https://203.0.113.10:8000",
+                        "insecure": False,
                     }
-                }, f)
+                }
+            }))
 
-            with patch("pathlib.Path.home", return_value=tmppath):
-                result = runner.invoke(app, ["ai", "mcp", "configure", "antigravity", "dev", "--delete"])
-                self.assertEqual(result.exit_code, 0)
-                self.assertIn("Removed MCP server configuration 'dev'", result.output)
-                self.assertIn("Successfully removed 1 MCP server configuration(s)", result.output)
+            kr_store = {("nodepick-cli", "mcp_key:node-uuid-1"): "secret-mcp-key-1"}
+            p1, p2, p3 = self._fake_keyring_patches(kr_store)
+            with p1, p2, p3, \
+                 patch.object(cfg_mod, "CONFIG_DIR", np_dir), \
+                 patch.object(cfg_mod, "CONFIG_FILE", np_dir / "config.json"), \
+                 patch("pathlib.Path.home", return_value=tmppath), \
+                 patch("shutil.which", return_value=None):
+                res = runner.invoke(app, ["ai", "configure", "--agent", "antigravity", "--agent", "claude", "--agent", "codex"])
+                self.assertEqual(res.exit_code, 0)
 
-                with open(mcp_config_file, "r") as f:
-                    cfg = json.load(f)
-                    self.assertNotIn("dev", cfg["mcpServers"])
-                    self.assertIn("prod", cfg["mcpServers"])
+                # Verify X-MCP-Key synced alongside unrelated servers
+                agy_data = json.loads(agy_cfg.read_text())
+                self.assertIn("github", agy_data["mcpServers"])
+                self.assertEqual(agy_data["mcpServers"]["dev-vm"]["headers"]["X-MCP-Key"], "secret-mcp-key-1")
+                self.assertFalse((tmppath / ".gemini" / "settings.json").exists())
+                self.assertFalse((tmppath / ".gemini" / "antigravity-cli" / "settings.json").exists())
 
-    def test_ai_mcp_configure_delete_all(self):
-        from unittest.mock import patch
+                claude_data = json.loads(claude_cfg.read_text())
+                self.assertIn("postgres", claude_data["mcpServers"])
+                self.assertEqual(claude_data["mcpServers"]["dev-vm"]["headers"]["X-MCP-Key"], "secret-mcp-key-1")
+
+                codex_raw = codex_cfg.read_text()
+                self.assertIn("# user comment", codex_raw)
+                codex_doc = tomlkit.parse(codex_raw)
+                self.assertIn("other", codex_doc["mcp_servers"])
+                self.assertEqual(codex_doc["mcp_servers"]["dev-vm"]["http_headers"]["X-MCP-Key"], "secret-mcp-key-1")
+
+                # Delete via np ai configure --delete must NOT clobber unrelated MCP servers
+                del_res = runner.invoke(app, ["ai", "configure", "-a", "antigravity", "-a", "claude", "-a", "codex", "--delete"])
+                self.assertEqual(del_res.exit_code, 0)
+                self.assertFalse((tmppath / ".claude" / "skills" / "nodepick" / "SKILL.md").exists())
+                self.assertIn("github", json.loads(agy_cfg.read_text())["mcpServers"])
+                self.assertNotIn("dev-vm", json.loads(agy_cfg.read_text())["mcpServers"])
+                self.assertIn("postgres", json.loads(claude_cfg.read_text())["mcpServers"])
+                self.assertNotIn("dev-vm", json.loads(claude_cfg.read_text())["mcpServers"])
+                codex_after = tomlkit.parse(codex_cfg.read_text())
+                self.assertIn("other", codex_after["mcp_servers"])
+                self.assertNotIn("dev-vm", codex_after["mcp_servers"])
+
+    def test_ai_mcp_add_public_and_private_ip_and_ssh_and_per_node_keyring(self):
+        from unittest.mock import patch, MagicMock
         import tempfile
         import json
+        import nodepick_cli.core.config as cfg_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmppath = Path(tmpdir)
-            mcp_config_file = tmppath / ".gemini" / "config" / "mcp_config.json"
-            mcp_config_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(mcp_config_file, "w") as f:
-                json.dump({
-                    "mcpServers": {
-                        "dev": {"url": "https://dev.entic.net:10010"},
-                        "prod": {"url": "https://prod.entic.net:10010"}
+            (tmppath / ".config" / "opencode").mkdir(parents=True)
+            (tmppath / ".codex").mkdir(parents=True)
+            np_dir = tmppath / ".nodepick"
+
+            mock_client = MagicMock()
+
+            def details_side_effect(nid):
+                if nid == "uuid-pub":
+                    return {
+                        "display_name": "shared-name",
+                        "connect": {
+                            "publicIp": "203.0.113.55",
+                            "forwards": [
+                                "fmt1-sr3.entic.net:10010:10.0.0.3:22",
+                                "fmt1-sr3.entic.net:10011:10.0.0.3:443",
+                                "fmt1-sr3.entic.net:10012:10.0.0.3:8000",
+                            ],
+                        },
                     }
-                }, f)
+                return {
+                    "display_name": "shared-name",
+                    "connect": {
+                        "ssh": {"command": "ssh nodepick@fmt1-sr3.entic.net -p 10020"},
+                        "forwards": [
+                            "fmt1-sr3.entic.net:10020:10.0.0.4:22",
+                            "fmt1-sr3.entic.net:10021:10.0.0.4:443",
+                            "fmt1-sr3.entic.net:10022:10.0.0.4:8000",
+                        ],
+                    },
+                }
 
-            with patch("pathlib.Path.home", return_value=tmppath):
-                result = runner.invoke(app, ["ai", "mcp", "configure", "antigravity", "-d"])
-                self.assertEqual(result.exit_code, 0)
-                self.assertIn("Successfully removed 2 MCP server configuration(s)", result.output)
+            mock_client.node_get_details.side_effect = details_side_effect
+            mock_ssh_proc = MagicMock(
+                returncode=0,
+                stdout='[auth]\napi_key = "ssh-extracted-secret-key"\n',
+                stderr="",
+            )
 
-                with open(mcp_config_file, "r") as f:
-                    cfg = json.load(f)
-                    self.assertEqual(cfg["mcpServers"], {})
+            kr_store = {}
+            p1, p2, p3 = self._fake_keyring_patches(kr_store)
+            with p1, p2, p3, \
+                 patch.object(cfg_mod, "CONFIG_DIR", np_dir), \
+                 patch.object(cfg_mod, "CONFIG_FILE", np_dir / "config.json"), \
+                 patch("pathlib.Path.home", return_value=tmppath), \
+                 patch("shutil.which", return_value=None), \
+                 patch("nodepick_cli.commands.ai.get_client", return_value=mock_client), \
+                 patch("subprocess.run", return_value=mock_ssh_proc) as mock_run:
+
+                # 1. Public IP node via stdin -> port 8000
+                res1 = runner.invoke(
+                    app,
+                    ["ai", "mcp", "add", "uuid-pub", "--from-stdin"],
+                    input="pub-secret-key\n",
+                )
+                self.assertEqual(res1.exit_code, 0)
+                self.assertIn("https://203.0.113.55:8000", res1.output)
+
+                # 2. Private IP node via default SSH -> 3rd forward port 10022 & collision disambiguation
+                res2 = runner.invoke(
+                    app,
+                    ["ai", "mcp", "add", "uuid-priv"],
+                )
+                self.assertEqual(res2.exit_code, 0)
+                self.assertIn("https://fmt1-sr3.entic.net:10022", res2.output)
+                self.assertNotIn("ssh-extracted-secret-key", res2.output)
+
+                # Verify SSH invocation ran sudo cat /usr/local/etc/mcpd.conf
+                ssh_argv = mock_run.call_args[0][0]
+                self.assertIn("sudo cat /usr/local/etc/mcpd.conf", ssh_argv)
+
+                # Verify per-node OS keyring isolation
+                self.assertEqual(kr_store[("nodepick-cli", "mcp_key:uuid-pub")], "pub-secret-key")
+                self.assertEqual(kr_store[("nodepick-cli", "mcp_key:uuid-priv")], "ssh-extracted-secret-key")
+
+                # Verify OpenCode config uses oauth:false, X-MCP-Key, and disambiguated names
+                oc_cfg = json.loads((tmppath / ".config" / "opencode" / "opencode.json").read_text())
+                servers = oc_cfg["mcp"]["servers"]
+                self.assertIn("shared-name-uuid-pub", servers)
+                self.assertIn("shared-name-uuid-pri", servers)
+                self.assertNotIn("shared-name", servers)
+                self.assertFalse(servers["shared-name-uuid-pub"]["oauth"])
+                self.assertEqual(servers["shared-name-uuid-pub"]["headers"]["X-MCP-Key"], "pub-secret-key")
+                self.assertEqual(servers["shared-name-uuid-pri"]["headers"]["X-MCP-Key"], "ssh-extracted-secret-key")
+
+                # Verify np ai mcp list -f json
+                list_res = runner.invoke(app, ["ai", "mcp", "list", "-f", "json"])
+                self.assertEqual(list_res.exit_code, 0)
+                listed = json.loads(list_res.output)
+                self.assertEqual(len(listed), 2)
+                self.assertTrue(all(item["key_stored"] for item in listed))
+
+                # Deleting uuid-pub via np node delete cleans up ONLY uuid-pub keyring + config + agent entries
+                mock_client.node_delete.return_value = {"status": "deleted"}
+                with patch("nodepick_cli.commands.node.get_client", return_value=mock_client):
+                    del_node_res = runner.invoke(app, ["node", "delete", "uuid-pub"])
+                    self.assertEqual(del_node_res.exit_code, 0)
+
+                self.assertNotIn(("nodepick-cli", "mcp_key:uuid-pub"), kr_store)
+                self.assertEqual(kr_store[("nodepick-cli", "mcp_key:uuid-priv")], "ssh-extracted-secret-key")
+                oc_after = json.loads((tmppath / ".config" / "opencode" / "opencode.json").read_text())["mcp"]["servers"]
+                self.assertNotIn("shared-name-uuid-pub", oc_after)
+                self.assertIn("shared-name-uuid-pri", oc_after)
+
+    def test_ai_unsupported_agent_and_insecure_antigravity_add(self):
+        from unittest.mock import patch, MagicMock
+        import tempfile
+        import json
+        import nodepick_cli.core.config as cfg_mod
+
+        bad_cfg = runner.invoke(app, ["ai", "configure", "--agent", "unsupported-agent"])
+        self.assertEqual(bad_cfg.exit_code, 1)
+        self.assertIn("Unsupported agent", bad_cfg.output)
+
+        bad_add = runner.invoke(app, ["ai", "mcp", "add", "uuid-1", "--agent", "unsupported-agent"])
+        self.assertEqual(bad_add.exit_code, 1)
+        self.assertIn("Unsupported agent", bad_add.output)
+
+        bad_combo = runner.invoke(app, ["ai", "mcp", "add", "uuid-1", "--from-stdin", "--from-ask"])
+        self.assertEqual(bad_combo.exit_code, 1)
+        self.assertIn("Cannot combine --from-stdin and --from-ask", bad_combo.output)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmppath = Path(tmpdir)
+            np_dir = tmppath / ".nodepick"
+            mock_client = MagicMock()
+            mock_client.node_get_details.side_effect = lambda nid: {
+                "display_name": "ask-node" if nid == "uuid-ask" else "dev",
+                "connect": {"publicIp": "203.0.113.99"},
+            }
+            kr_store = {}
+            p1, p2, p3 = self._fake_keyring_patches(kr_store)
+            with p1, p2, p3, \
+                 patch.object(cfg_mod, "CONFIG_DIR", np_dir), \
+                 patch.object(cfg_mod, "CONFIG_FILE", np_dir / "config.json"), \
+                 patch("pathlib.Path.home", return_value=tmppath), \
+                 patch("shutil.which", return_value=None), \
+                 patch("nodepick_cli.commands.ai.get_client", return_value=mock_client):
+                ask_res = runner.invoke(
+                    app,
+                    ["ai", "mcp", "add", "uuid-ask", "--agent", "antigravity", "--from-ask"],
+                    input="asked-mcp-key\n",
+                )
+                self.assertEqual(ask_res.exit_code, 0)
+                self.assertEqual(kr_store[("nodepick-cli", "mcp_key:uuid-ask")], "asked-mcp-key")
+                self.assertNotIn("asked-mcp-key", ask_res.output)
+
+                with patch.dict("os.environ", {"NODEPICK_MCP_KEY": "env-mcp-key"}):
+                    res = runner.invoke(app, ["ai", "mcp", "add", "uuid-1", "--agent", "antigravity", "--insecure"])
+                    self.assertEqual(res.exit_code, 0)
+                    mcp_cfg = json.loads((tmppath / ".gemini" / "config" / "mcp_config.json").read_text())
+                    self.assertEqual(mcp_cfg["mcpServers"]["dev"]["url"], "https://203.0.113.99:8000")
+                    self.assertEqual(mcp_cfg["mcpServers"]["dev"]["headers"]["X-MCP-Key"], "env-mcp-key")
+                    self.assertTrue(mcp_cfg["mcpServers"]["dev"]["insecure"])
+
+    def test_ai_configure_dry_run_skill_mcp_remove_and_opencode_jsonc(self):
+        from unittest.mock import patch, MagicMock
+        import tempfile
+        import json
+        import nodepick_cli.core.config as cfg_mod
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmppath = Path(tmpdir)
+            oc_dir = tmppath / ".config" / "opencode"
+            oc_dir.mkdir(parents=True)
+            jsonc_file = oc_dir / "opencode.jsonc"
+            jsonc_file.write_text('// opencode settings\n{\n  "model": "claude-sonnet"\n}\n')
+            np_dir = tmppath / ".nodepick"
+
+            mock_client = MagicMock()
+            mock_client.node_get_details.return_value = {
+                "display_name": "worker-1",
+                "connect": {"publicIpv6": "2001:db8::1/64"},
+            }
+
+            kr_store = {}
+            p1, p2, p3 = self._fake_keyring_patches(kr_store)
+            with p1, p2, p3, \
+                 patch.object(cfg_mod, "CONFIG_DIR", np_dir), \
+                 patch.object(cfg_mod, "CONFIG_FILE", np_dir / "config.json"), \
+                 patch("pathlib.Path.home", return_value=tmppath), \
+                 patch("shutil.which", return_value=None), \
+                 patch("nodepick_cli.commands.ai.get_client", return_value=mock_client):
+
+                # 1. Dry-run writes nothing
+                dry_res = runner.invoke(app, ["ai", "configure", "--dry-run"])
+                self.assertEqual(dry_res.exit_code, 0)
+                self.assertIn("Dry run", dry_res.output)
+                self.assertFalse((tmppath / ".agents" / "skills" / "nodepick" / "SKILL.md").exists())
+
+                # 2. Add node with IPv6 public IP -> bracketed https://[2001:db8::1]:8000
+                add_res = runner.invoke(
+                    app,
+                    ["ai", "mcp", "add", "uuid-v6", "--from-stdin"],
+                    input="v6-key\n",
+                )
+                self.assertEqual(add_res.exit_code, 0)
+                self.assertIn("https://[2001:db8::1]:8000", add_res.output)
+                oc_data = json.loads(jsonc_file.read_text())
+                self.assertEqual(oc_data["model"], "claude-sonnet")
+                self.assertEqual(oc_data["mcp"]["servers"]["worker-1"]["headers"]["X-MCP-Key"], "v6-key")
+
+                # 3. Configure --skill only installs skill; --mcp only syncs MCP; combining fails
+                skill_res = runner.invoke(app, ["ai", "configure", "--skill"])
+                self.assertEqual(skill_res.exit_code, 0)
+                self.assertTrue((tmppath / ".agents" / "skills" / "nodepick" / "SKILL.md").exists())
+
+                mcp_dry = runner.invoke(app, ["ai", "configure", "--mcp", "--dry-run"])
+                self.assertEqual(mcp_dry.exit_code, 0)
+                self.assertIn("Registered mcpd nodes", mcp_dry.output)
+                self.assertNotIn("Skill path:", mcp_dry.output)
+
+                both_res = runner.invoke(app, ["ai", "configure", "--skill", "--mcp"])
+                self.assertNotEqual(both_res.exit_code, 0)
+                self.assertIn("Cannot combine --skill and --mcp", both_res.output)
+
+                # 4. np ai mcp remove --all cleans keyring, registry, and jsonc server
+                rm_res = runner.invoke(app, ["ai", "mcp", "remove", "--all"])
+                self.assertEqual(rm_res.exit_code, 0)
+                self.assertNotIn(("nodepick-cli", "mcp_key:uuid-v6"), kr_store)
+                oc_after = json.loads(jsonc_file.read_text())
+                self.assertNotIn("worker-1", oc_after["mcp"]["servers"])
 
 
     def test_network_help(self):
@@ -823,6 +987,106 @@ class TestCliCommands(unittest.TestCase):
             res4 = runner.invoke(app, ["node", "node-123", "detach-ip", "--ipv6"])
             self.assertEqual(res4.exit_code, 0)
             self.assertIn("Public IPv6 detached from node node-123", res4.output)
+
+    def test_ssh_connect_mints_fresh_short_lived_cert(self):
+        import os
+        from unittest.mock import patch, MagicMock
+
+        node_uuid = "be6eaaa6-28ed-4382-a21a-866e48addf88"
+        mock_client = MagicMock()
+        mock_client.node_ssh_cert.return_value = {
+            "nodeId": node_uuid,
+            "host": "lax1-mg1.entic.net",
+            "port": 10010,
+            "username": "nodepick",
+            "certificate": "ssh-ed25519-cert-v01@openssh.com AAAATESTCERT user:dev:node:test",
+            "expiresInSeconds": 300,
+        }
+
+        captured_cmds = []
+        captured_cert_paths = []
+
+        def fake_run(cmd, *args, **kwargs):
+            captured_cmds.append(cmd)
+            if cmd[0] == "ssh-keygen":
+                key_path = cmd[cmd.index("-f") + 1]
+                with open(key_path, "w", encoding="utf-8") as f:
+                    f.write("PRIVATE-KEY")
+                with open(f"{key_path}.pub", "w", encoding="utf-8") as f:
+                    f.write("ssh-ed25519 AAAATESTEPHEMERAL np-ephemeral\n")
+            elif cmd[0] == "ssh":
+                for token in cmd:
+                    if token.startswith("CertificateFile="):
+                        cpath = token.split("=", 1)[1]
+                        captured_cert_paths.append(cpath)
+                        self.assertTrue(os.path.exists(cpath))
+                        with open(cpath, "r", encoding="utf-8") as cf:
+                            self.assertIn("ssh-ed25519-cert-v01@openssh.com", cf.read())
+            res = MagicMock()
+            res.returncode = 0
+            return res
+
+        with patch("nodepick_cli.commands.ssh.get_client", return_value=mock_client), \
+             patch("nodepick_cli.commands.ssh.subprocess.run", side_effect=fake_run):
+            result = runner.invoke(app, ["ssh", node_uuid, "--", "uptime"])
+            self.assertEqual(result.exit_code, 0, msg=result.output)
+
+        mock_client.node_ssh_cert.assert_called_once_with(
+            node_uuid,
+            public_key="ssh-ed25519 AAAATESTEPHEMERAL np-ephemeral",
+            ttl_seconds=300,
+        )
+        ssh_cmd = [c for c in captured_cmds if c[0] == "ssh"][0]
+        self.assertIn("-p", ssh_cmd)
+        self.assertIn("10010", ssh_cmd)
+        self.assertIn("nodepick@lax1-mg1.entic.net", ssh_cmd)
+        self.assertIn("uptime", ssh_cmd)
+        # Ephemeral cert and temp dir must be cleaned up after exit
+        self.assertEqual(len(captured_cert_paths), 1)
+        self.assertFalse(os.path.exists(captured_cert_paths[0]))
+
+    def test_ssh_connect_by_name_and_identity_fallback(self):
+        from unittest.mock import patch, MagicMock
+
+        node_uuid = "11111111-2222-3333-4444-555555555555"
+        mock_client = MagicMock()
+        mock_client.node_list.return_value = [
+            {"vm_uuid": node_uuid, "display_name": "dev-box"}
+        ]
+        mock_client.node_get_details.return_value = {
+            "connect": {
+                "ssh": {
+                    "sshHost": "203.0.113.10",
+                    "sshPort": 22,
+                    "username": "nodepick",
+                }
+            }
+        }
+        proc_ok = MagicMock()
+        proc_ok.returncode = 0
+
+        with patch("nodepick_cli.commands.ssh.get_client", return_value=mock_client), \
+             patch("nodepick_cli.commands.ssh.subprocess.run", return_value=proc_ok) as mock_run:
+            res = runner.invoke(app, ["ssh", "dev-box", "-i", "/tmp/my_key"])
+            self.assertEqual(res.exit_code, 0, msg=res.output)
+            mock_client.node_ssh_cert.assert_not_called()
+            ssh_cmd = mock_run.call_args[0][0]
+            self.assertEqual(ssh_cmd[0], "ssh")
+            self.assertIn("/tmp/my_key", ssh_cmd)
+            self.assertIn("nodepick@203.0.113.10", ssh_cmd)
+
+    def test_node_ssh_subcommand(self):
+        from unittest.mock import patch, MagicMock
+
+        node_uuid = "be6eaaa6-28ed-4382-a21a-866e48addf88"
+        mock_client = MagicMock()
+        with patch("nodepick_cli.commands.node.get_client", return_value=mock_client), \
+             patch("nodepick_cli.commands.ssh.connect_node_ssh", return_value=0) as mock_connect:
+            res1 = runner.invoke(app, ["node", "ssh", node_uuid])
+            self.assertEqual(res1.exit_code, 0, msg=res1.output)
+            res2 = runner.invoke(app, ["node", node_uuid, "ssh"])
+            self.assertEqual(res2.exit_code, 0, msg=res2.output)
+            self.assertEqual(mock_connect.call_count, 2)
 
 
 if __name__ == "__main__":

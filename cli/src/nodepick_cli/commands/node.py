@@ -14,7 +14,7 @@ class NodeTyperGroup(typer.core.TyperGroup):
     def parse_args(self, ctx, args):
         actions = {
             "attach-ip", "detach-ip",
-            "boot", "reboot", "shutdown", "delete", "get"
+            "boot", "reboot", "shutdown", "delete", "get", "ssh"
         }
         if len(args) >= 2 and args[1] in actions and args[0] not in self.commands:
             args = [args[1], args[0]] + list(args[2:])
@@ -234,6 +234,17 @@ def node_delete(
     try:
         console.print(f"[cyan]Deleting node {node_id}...[/cyan]")
         res = client.node_delete(node_id)
+        try:
+            from .ai import cleanup_deleted_node_mcp
+
+            if cleanup_deleted_node_mcp(node_id):
+                console.print(
+                    f"[dim]Cleaned up stored mcpd credentials and agent MCP entries for {node_id}.[/dim]"
+                )
+        except Exception as cleanup_err:
+            console.print(
+                f"[yellow]Node deleted, but failed to clean up local mcpd state: {cleanup_err}[/yellow]"
+            )
         console.print(f"[bold green]Node {node_id} deleted.[/bold green]")
     except Exception as e:
         handle_error(e, "Error deleting node")
@@ -352,6 +363,45 @@ def node_shutdown(
         console.print(f"[bold green]Node {node_id} shutdown request sent.[/bold green]")
     except Exception as e:
         handle_error(e, "Error shutting down node")
+
+
+@app.command(
+    "ssh",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+)
+def node_ssh(
+    ctx: typer.Context,
+    node_id: str = typer.Argument(..., help="Node ID (UUID) or display name"),
+    ttl: int = typer.Option(
+        300,
+        "--ttl",
+        help="Short-lived SSH certificate lifetime in seconds (60-3600).",
+    ),
+    identity: Optional[str] = typer.Option(
+        None,
+        "--identity",
+        "-i",
+        help="Use a local static SSH private key instead of minting a short-lived certificate.",
+    ),
+):
+    """Connect to a compute node using a freshly minted short-lived SSH certificate."""
+    from .ssh import connect_node_ssh
+
+    client = get_client()
+    try:
+        rc = connect_node_ssh(
+            client=client,
+            node_ref=node_id,
+            ttl=ttl,
+            identity=identity,
+            remote_args=list(ctx.args),
+        )
+        if rc != 0:
+            raise typer.Exit(rc)
+    except typer.Exit:
+        raise
+    except Exception as e:
+        handle_error(e, "Error connecting via SSH")
 
 
 

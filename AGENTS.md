@@ -158,6 +158,14 @@ Resource managers (files, commands, desktop, etc.) are created on first access v
 - Agent API errors are wrapped in `AgentError` subclasses
 - All errors inherit from `NodepickError` for easy catch-all handling
 
+### AI Agent Integration & Optional `mcpd` Architecture
+- `mcpd` is optional and installed post-node creation by end users; `GET /api/v1/nodes/{id}` does not return `mcpApiKey`, so neither the CLI nor `NodepickMCPClient` looks for `mcpApiKey`.
+- Coding agent harnesses connect over SSH as the primary workflow via the bundled `nodepick` Skill (`cli/src/nodepick_cli/skills/nodepick/SKILL.md`), installed by `np ai configure` (`--agent`, `--skill`, `--mcp`, `--delete`, `--dry-run`) across detected agents (`antigravity`, `claude`, `codex`, `opencode`).
+- `np ai mcp add <node_id>` fetches `X-MCP-Key` over SSH (`sudo cat /usr/local/etc/mcpd.conf`) by default, and also accepts `--from-ask` (masked prompt), `--from-stdin`, or `NODEPICK_MCP_KEY`; the old `np ai mcp configure` command was removed.
+- Authentication header for `mcpd` is `X-MCP-Key` (alongside `Authorization: Bearer <key>`).
+- Default MCP URL resolution (`nodepick.mcp.resolve_mcp_url`): uses `https://<public_ip>:8000` when a public IP is attached (`publicIp` / `publicIpv6`), or the 3rd port forward (`forwards[2]`) compute hostname + port (e.g. `https://fmt1-sr3.entic.net:10012`) on private IP nodes.
+- Per-node `X-MCP-Key` secrets are stored separately in the OS keyring (`nodepick-cli`, `mcp_key:<node_id>`) with non-secret metadata under `mcp_nodes` in `~/.nodepick/config.json`, and pruned when `np ai mcp remove` or `np node delete` runs.
+
 ## File Organization
 
 ├── cli/                        # CLI tool (`np`) using Typer & Rich
@@ -175,11 +183,15 @@ Resource managers (files, commands, desktop, etc.) are created on first access v
 │           ├── commands/       # CLI commands
 │           │   ├── __init__.py
 │           │   ├── ai.py
+│           │   ├── ai_agents.py
 │           │   ├── compute.py
 │           │   ├── network.py
 │           │   ├── node.py
 │           │   ├── regions.py
 │           │   └── ssh.py
+│           ├── skills/         # Bundled agent skills
+│           │   └── nodepick/
+│           │       └── SKILL.md
 │           └── core/           # Config, exceptions & logging
 │               ├── __init__.py
 │               ├── config.py

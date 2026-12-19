@@ -7,10 +7,10 @@ if not logger.handlers:
     logger.addHandler(logging.NullHandler())
     logger.setLevel(logging.WARNING)
 
-__version__ = "0.1.6"
+__version__ = "0.1.7"
 
 from .client import NodePickClient
-from .mcp import NodepickMCPClient
+from .mcp import NodepickMCPClient, resolve_mcp_url
 from .llm import (
     AgentLoop,
     GeminiProvider,
@@ -125,8 +125,13 @@ def node_wait(node_ids: List[str], delay: float = 1.0):
 def node_get_details(node_id: str) -> Dict[str, Any]:
     return _get_default_client().node_get_details(node_id)
 
-def node_mcp(node_id: str) -> NodepickMCPClient:
-    return _get_default_client().mcp(node_id)
+def node_mcp(
+    node_id: str,
+    mcp_key: str,
+    url: Optional[str] = None,
+    port: Optional[int] = None,
+) -> NodepickMCPClient:
+    return _get_default_client().mcp(node_id, mcp_key=mcp_key, url=url, port=port)
 
 def node_delete(node_id: str) -> Dict[str, Any]:
     return _get_default_client().node_delete(node_id)
@@ -139,6 +144,17 @@ def node_reboot(node_id: str) -> Dict[str, Any]:
 
 def node_boot(node_id: str) -> Dict[str, Any]:
     return _get_default_client().node_boot(node_id)
+
+def node_ssh_cert(
+    node_id: str,
+    public_key: Optional[str] = None,
+    ttl_seconds: Optional[int] = None,
+) -> Dict[str, Any]:
+    return _get_default_client().node_ssh_cert(
+        node_id,
+        public_key=public_key,
+        ttl_seconds=ttl_seconds,
+    )
 
 def node_attach_ip(node_id: str, ip: str = "auto", version: Optional[int] = None) -> Dict[str, Any]:
     return _get_default_client().node_attach_ip(node_id, ip=ip, version=version)
@@ -168,6 +184,7 @@ __all__ = [
     "__version__",
     "NodePickClient",
     "NodepickMCPClient",
+    "resolve_mcp_url",
     "AgentLoop",
     "GeminiProvider",
     "AnthropicProvider",
@@ -189,6 +206,7 @@ __all__ = [
     "node_shutdown",
     "node_reboot",
     "node_boot",
+    "node_ssh_cert",
     "node_attach_ip",
     "node_detach_ip",
     "attach_ip",

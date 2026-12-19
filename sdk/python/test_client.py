@@ -388,19 +388,59 @@ class TestNodepickClient(unittest.TestCase):
         client.close()
 
     @patch("httpx.Client")
-    def test_mcp_client_creation(self, mock_client_cls):
+    def test_mcp_client_creation_and_url_resolution(self, mock_client_cls):
+        from nodepick import resolve_mcp_url
+
         client = NodePickClient(api_key="test-key")
-        mock_details = {
+
+        # 1. Public IP always defaults to port 8000 (ignores any mcpApiKey in response)
+        public_details = {
             "connect": {
-                "mcpUrl": "https://fmt1-sr3.entic.net:10010",
-                "mcpApiKey": "secret-mcp-key"
+                "publicIp": "203.0.113.42",
+                "mcpApiKey": "ignored-legacy-key",
+                "forwards": [
+                    "fmt1-sr3.entic.net:10010:10.0.0.3:22",
+                    "fmt1-sr3.entic.net:10011:10.0.0.3:443",
+                    "fmt1-sr3.entic.net:10012:10.0.0.3:8000",
+                ],
             }
         }
-        with patch.object(client, "node_get_details", return_value=mock_details):
-            mcp_client = client.mcp("node-123")
+        with patch.object(client, "node_get_details", return_value=public_details):
+            mcp_client = client.mcp("node-123", mcp_key="user-mcp-key-1")
             self.assertIsInstance(mcp_client, NodepickMCPClient)
-            self.assertEqual(mcp_client.url, "https://fmt1-sr3.entic.net:10010")
-            self.assertEqual(mcp_client.api_key, "secret-mcp-key")
+            self.assertEqual(mcp_client.url, "https://203.0.113.42:8000")
+            self.assertEqual(mcp_client.mcp_key, "user-mcp-key-1")
+            headers = mcp_client._get_headers()
+            self.assertEqual(headers["X-MCP-Key"], "user-mcp-key-1")
+            self.assertNotIn("X-API-Key", headers)
+            self.assertEqual(headers["Authorization"], "Bearer user-mcp-key-1")
+
+        # 2. Private IP (no publicIp) uses 3rd forward entry hostname:port
+        private_details = {
+            "connect": {
+                "forwards": [
+                    "fmt1-sr3.entic.net:10010:10.0.0.3:22",
+                    "fmt1-sr3.entic.net:10011:10.0.0.3:443",
+                    "fmt1-sr3.entic.net:10012:10.0.0.3:8000",
+                    "fmt1-sr3.entic.net:10013:10.0.0.3:10013",
+                ]
+            }
+        }
+        self.assertEqual(resolve_mcp_url(private_details), "https://fmt1-sr3.entic.net:10012")
+        with patch.object(client, "node_get_details", return_value=private_details):
+            mcp_private = client.mcp("node-456", mcp_key="user-mcp-key-2")
+            self.assertEqual(mcp_private.url, "https://fmt1-sr3.entic.net:10012")
+
+        # 3. Explicit URL bypasses node_get_details
+        with patch.object(client, "node_get_details") as mock_get:
+            mcp_direct = client.mcp("node-789", mcp_key="key-direct", url="https://custom:8443")
+            mock_get.assert_not_called()
+            self.assertEqual(mcp_direct.url, "https://custom:8443")
+
+        # 4. Missing mcp_key raises ValueError even if mock response has legacy mcpApiKey
+        with self.assertRaises(ValueError):
+            NodepickMCPClient(node_details=public_details, mcp_key="")
+
         client.close()
 
     @patch("httpx.Client")
@@ -567,6 +607,42 @@ class TestNodepickClient(unittest.TestCase):
             client.vpc_create(name="bad-vpc", region="unsupported-reg")
         self.assertIn("Unsupported region 'unsupported-reg'", str(ctx2.exception))
 
+        client.close()
+
+    @patch("httpx.Client")
+    def test_node_ssh_cert(self, mock_client_cls):
+        mock_client = mock_client_cls.return_value
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {
+            "nodeId": "be6eaaa6-28ed-4382-a21a-866e48addf88",
+            "host": "lax1-mg1.entic.net",
+            "port": 10010,
+            "username": "nodepick",
+            "certificate": "ssh-ed25519-cert-v01@openssh.com AAAATESTCERT",
+            "expiresInSeconds": 300,
+        }
+        mock_resp.raise_for_status = MagicMock()
+        mock_client.post.return_value = mock_resp
+
+        client = NodePickClient(api_key="test-key")
+        res = client.node_ssh_cert(
+            "be6eaaa6-28ed-4382-a21a-866e48addf88",
+            public_key="ssh-ed25519 AAAATESTPUB",
+            ttl_seconds=300,
+        )
+        self.assertEqual(res["host"], "lax1-mg1.entic.net")
+        self.assertEqual(res["port"], 10010)
+        mock_client.post.assert_called_with(
+            "/api/v1/nodes/be6eaaa6-28ed-4382-a21a-866e48addf88/ssh",
+            json={"publicKey": "ssh-ed25519 AAAATESTPUB", "ttlSeconds": 300},
+        )
+
+        # Without public_key sends empty JSON object
+        client.node_ssh_cert("be6eaaa6-28ed-4382-a21a-866e48addf88")
+        mock_client.post.assert_called_with(
+            "/api/v1/nodes/be6eaaa6-28ed-4382-a21a-866e48addf88/ssh",
+            json={},
+        )
         client.close()
 
 if __name__ == "__main__":

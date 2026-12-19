@@ -66,11 +66,23 @@ class NodePickClient:
             }
         )
 
-    def mcp(self, node_id: str):
+    def mcp(
+        self,
+        node_id: str,
+        mcp_key: str,
+        url: Optional[str] = None,
+        port: Optional[int] = None,
+    ):
         """Obtain an initialized NodepickMCPClient for a specific compute node."""
-        details = self.node_get_details(node_id)
         from .mcp import NodepickMCPClient
-        return NodepickMCPClient(node_details=details)
+
+        details = None if url else self.node_get_details(node_id)
+        return NodepickMCPClient(
+            node_details=details,
+            url=url,
+            mcp_key=mcp_key,
+            port=port,
+        )
 
 
     def _get_headers(self) -> Dict[str, str]:
@@ -472,6 +484,24 @@ class NodePickClient:
         if not node_id:
             raise ValueError("Node ID is required")
         response = self._client.put(f"/api/v1/nodes/{node_id}/boot")
+        response.raise_for_status()
+        return response.json()
+
+    def node_ssh_cert(
+        self,
+        node_id: str,
+        public_key: Optional[str] = None,
+        ttl_seconds: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Mint a fresh short-lived OpenSSH user certificate for a node (`POST /api/v1/nodes/[id]/ssh`)."""
+        if not node_id:
+            raise ValueError("Node ID is required")
+        payload: Dict[str, Any] = {}
+        if public_key is not None:
+            payload["publicKey"] = public_key
+        if ttl_seconds is not None:
+            payload["ttlSeconds"] = ttl_seconds
+        response = self._client.post(f"/api/v1/nodes/{node_id}/ssh", json=payload)
         response.raise_for_status()
         return response.json()
 
