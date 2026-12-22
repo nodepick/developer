@@ -37,9 +37,10 @@ class TestCliCommands(unittest.TestCase):
         self.assertIn("-s", res_create.output)
         self.assertIn("--storage", res_create.output)
         self.assertIn("Target region or datacenter (e.g. us-west-1, fmt1)", res_create.output)
-        self.assertIn("Number of vCPUs (min: 1) [default: 1]", res_create.output)
-        self.assertIn("Memory size in GB (min: 1) [default: 1]", res_create.output)
+        self.assertIn("Number of vCPUs (default: 1, up to 2 on free compute)", res_create.output)
+        self.assertIn("Memory size in GB (default: 1, up to 2 on free compute)", res_create.output)
         self.assertIn("Disk storage in GB (min: 10) [default: 10]", res_create.output)
+        self.assertNotIn("--free", res_create.output)
         self.assertNotIn("[x>=1]", res_create.output)
         self.assertNotIn("[x>=10]", res_create.output)
 
@@ -1087,6 +1088,120 @@ class TestCliCommands(unittest.TestCase):
             res2 = runner.invoke(app, ["node", node_uuid, "ssh"])
             self.assertEqual(res2.exit_code, 0, msg=res2.output)
             self.assertEqual(mock_connect.call_count, 2)
+
+    def test_auth_login_browser_flow(self):
+        from unittest.mock import patch, MagicMock
+
+        mock_client = MagicMock()
+        mock_client.auth_cli_start.return_value = {
+            "deviceCode": "dev-code-abcdef1234567890",
+            "userCode": "ABCD-EFGH",
+            "verificationUrl": "https://nodepick.ai/cli-auth?code=ABCD-EFGH",
+            "expiresInSeconds": 60,
+            "intervalSeconds": 2,
+        }
+        mock_client.auth_cli_poll.side_effect = [
+            {"status": "pending"},
+            {
+                "status": "approved",
+                "apiKey": "np_live_browser_token_123",
+                "email": "dev@nodepick.ai",
+                "orgId": "org_123",
+            },
+        ]
+
+        with patch("nodepick_cli.auth.login.nodepick.NodePickClient", return_value=mock_client), \
+             patch("nodepick_cli.auth.login._keyring_set") as mock_kr_set, \
+             patch("nodepick_cli.auth.login.save_config") as mock_save_cfg, \
+             patch("nodepick_cli.auth.login.time.sleep", return_value=None), \
+             patch("nodepick_cli.auth.login.webbrowser.open") as mock_browser:
+            res = runner.invoke(app, ["auth", "login", "--no-browser"])
+            self.assertEqual(res.exit_code, 0, msg=res.output)
+            self.assertIn("ABCD-EFGH", res.output)
+            self.assertIn("Logged in as dev@nodepick.ai", res.output)
+            mock_browser.assert_not_called()
+            mock_kr_set.assert_called_once_with("api_key", "np_live_browser_token_123")
+            mock_save_cfg.assert_called_once()
+
+    def test_node_create_auto_free_response_display(self):
+        from unittest.mock import patch, MagicMock
+
+        mock_client = MagicMock()
+        mock_client.node_create.return_value = {
+            "id": "free-node-uuid-1",
+            "vm_uuid": "free-node-uuid-1",
+            "isFreeTier": True,
+            "expiresAt": "2026-12-20T12:00:00.000Z",
+            "extendUrl": "https://nodepick.ai/nodes/free-node-uuid-1",
+        }
+
+        with patch("nodepick_cli.commands.node.get_client", return_value=mock_client):
+            res = runner.invoke(app, ["node", "create", "--cpu", "2", "--memory", "2"])
+            self.assertEqual(res.exit_code, 0, msg=res.output)
+            self.assertIn("free-node-uuid-1", res.output)
+            self.assertIn("2026-12-20T12:00:00.000Z", res.output)
+            self.assertIn("https://nodepick.ai/nodes/free-node-uuid-1", res.output)
+            mock_client.node_create.assert_called_once_with(
+                memory=2,
+                cpu=2,
+                display_name=None,
+                storage_gb=10,
+                vpc=None,
+                region=None,
+                host_id=None,
+            )
+
+    def test_sh_auto_login_and_free_node_provision(self):
+        from unittest.mock import patch, MagicMock
+
+        mock_client = MagicMock()
+        mock_client.node_list.return_value = []
+        mock_client.node_create.return_value = {
+            "id": "free-node-1",
+            "vm_uuid": "free-node-1",
+            "isFreeTier": True,
+            "expiresAt": "2026-12-20T12:00:00.000Z",
+            "extendUrl": "https://nodepick.ai/nodes/free-node-1",
+        }
+        mock_client.node_get_details.return_value = {
+            "connect": {"ssh": {"sshHost": "fmt1-sr1.entic.net", "sshPort": 10010, "username": "nodepick"}}
+        }
+
+        with patch("nodepick_cli.commands.ssh.get_api_key", return_value=None), \
+             patch("nodepick_cli.auth.login.run_browser_login", return_value="np_cli_fresh") as mock_login, \
+             patch("nodepick_cli.commands.ssh.nodepick.NodePickClient", return_value=mock_client), \
+             patch("nodepick_cli.commands.ssh.connect_node_ssh", return_value=0) as mock_connect:
+            res = runner.invoke(app, ["sh", "--no-browser"])
+            self.assertEqual(res.exit_code, 0, msg=res.output)
+            mock_login.assert_called_once()
+            mock_client.node_create.assert_called_once_with(cpu=2, memory=2, storage_gb=10)
+            mock_connect.assert_called_once_with(
+                client=mock_client,
+                node_ref="free-node-1",
+                ttl=300,
+                remote_args=[],
+            )
+
+    def test_sh_reuses_existing_active_node(self):
+        from unittest.mock import patch, MagicMock
+
+        mock_client = MagicMock()
+        mock_client.node_list.return_value = [
+            {"id": "existing-1", "vm_uuid": "existing-1", "status": "active", "isFreeTier": True}
+        ]
+
+        with patch("nodepick_cli.commands.ssh.get_api_key", return_value="np_live_existing"), \
+             patch("nodepick_cli.commands.ssh.nodepick.NodePickClient", return_value=mock_client), \
+             patch("nodepick_cli.commands.ssh.connect_node_ssh", return_value=0) as mock_connect:
+            res = runner.invoke(app, ["sh"])
+            self.assertEqual(res.exit_code, 0, msg=res.output)
+            mock_client.node_create.assert_not_called()
+            mock_connect.assert_called_once_with(
+                client=mock_client,
+                node_ref="existing-1",
+                ttl=300,
+                remote_args=[],
+            )
 
 
 if __name__ == "__main__":

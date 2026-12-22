@@ -14,14 +14,19 @@ Use the `np` CLI to provision and manage Nodepick Linux MicroVMs, and use **SSH*
 
 ## 1. Prerequisites & Identity
 
-Check authentication and registered SSH public keys before provisioning:
+Check authentication before provisioning:
 
 ```bash
 np auth test        # Verify API key and active organization
-np ssh list         # Confirm at least one SSH public key is registered
 ```
 
-If no SSH key is registered:
+If not logged in, authenticate via browser:
+
+```bash
+np auth login       # Opens browser to approve CLI login and saves key in OS keyring
+```
+
+Static SSH keys are **optional** (`np ssh <node>` and `np sh` mint short-lived User CA certificates automatically). If you still want a static key injected into new nodes:
 
 ```bash
 np ssh add --name default --file ~/.ssh/id_ed25519.pub
@@ -32,11 +37,14 @@ np ssh add --name default --file ~/.ssh/id_ed25519.pub
 Display names are non-unique. Always use the **Node ID (UUID)** for lifecycle and inspection commands, and pass `-f json` when parsing output programmatically:
 
 ```bash
+np sh                                                         # Instant shell (auto-login + free node if needed)
+np node create                                                # Create a compute node (auto-uses free compute up to 2 vCPU, 2 GB RAM, 10 GB disk)
 np regions
 np compute --region us-west-1 --format json
 np node create --name dev --region us-west-1 --memory 4 --disk 20
 np node list -f json
 np node get <node_id> -f json
+np ssh <node_id> -- "<command>"                               # Run remote command via short-lived SSH cert
 np node attach-ip <node_id>
 np node detach-ip <node_id>
 np node shutdown <node_id>

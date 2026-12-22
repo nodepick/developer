@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import typer
 import typer.core
 from typing import List, Optional
@@ -46,10 +47,110 @@ def get_client() -> nodepick.NodePickClient:
     if not key:
         console.print(
             "[yellow]No API key found.[/yellow] "
-            "Run [bold]np auth configure[/bold] to store your API key."
+            "Run [bold]np auth login[/bold] (or [bold]np auth configure[/bold]) to authenticate."
         )
         raise typer.Exit(1)
     return nodepick.NodePickClient(api_key=key, base_url=url)
+
+
+def _pick_existing_active_node(nodes: List[dict], prefer_free: bool = False) -> Optional[str]:
+    """Select an active node ID from node_list(), preferring active free nodes when requested."""
+    active = [
+        n for n in (nodes or [])
+        if str(n.get("status") or "").lower() == "active"
+    ]
+    if not active:
+        return None
+    if prefer_free:
+        free_nodes = [n for n in active if n.get("isFreeTier")]
+        if not free_nodes:
+            return None
+        n = free_nodes[0]
+        return str(n.get("vm_uuid") or n.get("vmUuid") or n.get("id") or "") or None
+    n = active[0]
+    return str(n.get("vm_uuid") or n.get("vmUuid") or n.get("id") or "") or None
+
+
+def _wait_for_ssh_ready(client: nodepick.NodePickClient, node_id: str, timeout_seconds: int = 60) -> None:
+    """Wait briefly until the newly provisioned node exposes SSH host/port details."""
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            details = client.node_get_details(node_id)
+            ssh_info = ((details or {}).get("connect") or {}).get("ssh") or {}
+            if ssh_info.get("sshHost") and ssh_info.get("sshPort"):
+                return
+        except Exception:
+            pass
+        time.sleep(2)
+
+
+def sh_command(
+    ctx: typer.Context,
+    node: Optional[str] = typer.Argument(
+        None,
+        help="Optional Node ID (UUID) or display name. If omitted, connects to an active node or launches a new node.",
+    ),
+    new: bool = typer.Option(
+        False,
+        "--new",
+        help="Always create a new node instead of reusing an existing active node.",
+    ),
+    ttl: int = typer.Option(
+        300,
+        "--ttl",
+        help="Short-lived SSH certificate lifetime in seconds (60-3600).",
+    ),
+    no_browser: bool = typer.Option(
+        False,
+        "--no-browser",
+        help="Do not automatically open a browser window if login is required.",
+    ),
+):
+    """Open an instant SSH shell (auto-authenticates and provisions a node if needed)."""
+    from ..auth.login import run_browser_login
+
+    try:
+        key = get_api_key()
+        url = get_base_url()
+        if not key:
+            key = run_browser_login(base_url=url, open_browser=not no_browser)
+
+        client = nodepick.NodePickClient(api_key=key, base_url=url)
+        target_node = node
+
+        if not target_node and not new:
+            nodes = client.node_list()
+            target_node = _pick_existing_active_node(nodes)
+
+        if not target_node:
+            console.print("[cyan]Provisioning a Linux node (2 vCPU / 2 GB RAM / 10 GB disk)...[/cyan]")
+            created = client.node_create(cpu=2, memory=2, storage_gb=10)
+            target_node = str(created.get("vm_uuid") or created.get("id") or "")
+            if not target_node:
+                raise RuntimeError("Node was created, but no node ID was returned.")
+            console.print(f"[bold green]Node ready:[/bold green] {target_node}")
+            if created.get("expiresAt"):
+                console.print(f"[dim]Expires at: {created['expiresAt']}[/dim]")
+            if created.get("extendUrl"):
+                console.print(f"[dim]Extend 24h in browser: {created['extendUrl']}[/dim]")
+            _wait_for_ssh_ready(client, target_node)
+
+        rc = connect_node_ssh(
+            client=client,
+            node_ref=target_node,
+            ttl=ttl,
+            remote_args=list(ctx.args),
+        )
+        if rc != 0:
+            raise typer.Exit(rc)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Cancelled.[/yellow]")
+        raise typer.Exit(1)
+    except typer.Exit:
+        raise
+    except Exception as e:
+        handle_error(e, "Error opening shell")
 
 
 def resolve_node_id(client: nodepick.NodePickClient, node_ref: str) -> str:

@@ -645,5 +645,77 @@ class TestNodepickClient(unittest.TestCase):
         )
         client.close()
 
+    @patch("httpx.Client")
+    def test_auth_cli_start_and_poll(self, mock_client_cls):
+        mock_client = mock_client_cls.return_value
+        mock_client.headers = {}
+
+        start_resp = MagicMock()
+        start_resp.json.return_value = {
+            "deviceCode": "dev-code-1234567890abcdef",
+            "userCode": "ABCD-EFGH",
+            "verificationUrl": "https://nodepick.ai/cli-auth?code=ABCD-EFGH",
+            "expiresInSeconds": 600,
+            "intervalSeconds": 3,
+        }
+        start_resp.raise_for_status = MagicMock()
+
+        poll_pending = MagicMock()
+        poll_pending.json.return_value = {"status": "pending"}
+        poll_pending.raise_for_status = MagicMock()
+
+        poll_approved = MagicMock()
+        poll_approved.json.return_value = {
+            "status": "approved",
+            "apiKey": "np_live_cli_secret_123",
+            "email": "dev@nodepick.ai",
+            "orgId": "org_123",
+        }
+        poll_approved.raise_for_status = MagicMock()
+
+        mock_client.post.side_effect = [start_resp, poll_pending, poll_approved]
+
+        client = NodePickClient()
+        start_data = client.auth_cli_start(client_name="np-cli-test")
+        self.assertEqual(start_data["userCode"], "ABCD-EFGH")
+        self.assertEqual(mock_client.post.call_args_list[0][0][0], "/api/v1/auth/cli/start")
+        self.assertEqual(mock_client.post.call_args_list[0][1]["json"], {"clientName": "np-cli-test"})
+
+        p1 = client.auth_cli_poll("dev-code-1234567890abcdef")
+        self.assertEqual(p1["status"], "pending")
+        self.assertIsNone(client.api_key)
+
+        p2 = client.auth_cli_poll("dev-code-1234567890abcdef")
+        self.assertEqual(p2["status"], "approved")
+        self.assertEqual(client.api_key, "np_live_cli_secret_123")
+        client.close()
+
+    @patch("httpx.Client")
+    def test_node_create_free_tier(self, mock_client_cls):
+        mock_client = mock_client_cls.return_value
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {
+            "vm": {
+                "id": "free-vm-1",
+                "isFreeTier": True,
+                "expiresAt": "2026-12-20T12:00:00.000Z",
+                "extendUrl": "https://nodepick.ai/nodes/free-vm-1",
+            }
+        }
+        mock_resp.raise_for_status = MagicMock()
+        mock_client.post.return_value = mock_resp
+
+        client = NodePickClient(api_key="test-key")
+        node = client.node_create(free=True)
+
+        self.assertEqual(node["id"], "free-vm-1")
+        self.assertTrue(node["isFreeTier"])
+        payload = mock_client.post.call_args[1]["json"]
+        self.assertEqual(payload["tier"], "free")
+        self.assertEqual(payload["cpu"], 2)
+        self.assertEqual(payload["memory"], 2)
+        self.assertEqual(payload["storageGb"], 10)
+        client.close()
+
 if __name__ == "__main__":
     unittest.main()

@@ -37,7 +37,7 @@ def get_client() -> nodepick.NodePickClient:
     if not key:
         console.print(
             "[yellow]No API key found.[/yellow] "
-            "Run [bold]np auth configure[/bold] to store your API key."
+            "Run [bold]np auth login[/bold] (or [bold]np auth configure[/bold]) to authenticate."
         )
         raise typer.Exit(1)
     return nodepick.NodePickClient(api_key=key, base_url=url)
@@ -103,14 +103,14 @@ def node_boot(
 from .regions import validate_region, _render_regions_table
 
 
-def _validate_cpu(val: int) -> int:
-    if val < 1:
+def _validate_cpu(val: Optional[int]) -> Optional[int]:
+    if val is not None and val < 1:
         raise typer.BadParameter("Number of vCPUs must be at least 1.")
     return val
 
 
-def _validate_memory(val: int) -> int:
-    if val < 1:
+def _validate_memory(val: Optional[int]) -> Optional[int]:
+    if val is not None and val < 1:
         raise typer.BadParameter("Memory size must be at least 1 GB.")
     return val
 
@@ -124,22 +124,24 @@ def _validate_storage(val: int) -> int:
 @app.command("create")
 def node_create(
     display_name: Optional[str] = typer.Option(None, "--name", "-n", help="Display name for the node"),
-    cpu: int = typer.Option(1, "--cpu", "-c", callback=_validate_cpu, help="Number of vCPUs (min: 1)"),
-    memory: int = typer.Option(1, "--memory", "-m", callback=_validate_memory, help="Memory size in GB (min: 1)"),
+    cpu: Optional[int] = typer.Option(None, "--cpu", "-c", callback=_validate_cpu, help="Number of vCPUs (default: 1, up to 2 on free compute)"),
+    memory: Optional[int] = typer.Option(None, "--memory", "-m", callback=_validate_memory, help="Memory size in GB (default: 1, up to 2 on free compute)"),
     storage_gb: int = typer.Option(10, "--storage", "--disk", "-s", callback=_validate_storage, help="Disk storage in GB (min: 10)"),
     vpc: Optional[str] = typer.Option(None, "--vpc", help="VPC network ID to deploy node into"),
     region: Optional[str] = typer.Option(None, "--region", "-r", help="Target region or datacenter (e.g. us-west-1, fmt1)"),
     host_id: Optional[str] = typer.Option(None, "--host", "--host-id", "--system-id", help="Target Host ID to deploy onto"),
 ):
-    """Deploy a new compute node."""
+    """Deploy a new compute node (automatically uses free compute when available, up to 2 vCPU / 2 GB RAM / 10 GB disk)."""
     client = get_client()
     if region:
         validate_region(client, region)
     try:
+        effective_cpu = cpu if cpu is not None else 1
+        effective_memory = memory if memory is not None else 1
         console.print("[cyan]Creating node...[/cyan]")
         node = client.node_create(
-            memory=memory,
-            cpu=cpu,
+            memory=effective_memory,
+            cpu=effective_cpu,
             display_name=display_name,
             storage_gb=storage_gb,
             vpc=vpc,
@@ -148,6 +150,14 @@ def node_create(
         )
         node_id = node.get("vm_uuid") or node.get("id")
         console.print(f"[bold green]Node created successfully![/bold green] ID: {node_id}")
+        if node.get("isFreeTier"):
+            expires_at = node.get("expiresAt")
+            extend_url = node.get("extendUrl")
+            if expires_at:
+                console.print(f"[dim]Free-tier node expires at: {expires_at}[/dim]")
+            if extend_url:
+                console.print(f"[dim]Extend for another 24h in your browser: {extend_url}[/dim]")
+        console.print(f"[dim]Connect via SSH: np ssh {node_id}[/dim]")
     except Exception as e:
         handle_error(e, "Error creating node")
 
@@ -291,6 +301,9 @@ def _render_node_details_table(node):
             ),
         ),
         ("Region", node.get("region")),
+        ("Tier", "Free" if node.get("isFreeTier") else None),
+        ("Expires At", node.get("expiresAt")),
+        ("Extend URL", node.get("extendUrl")),
     ]
     for field, value in fields:
         if value is not None:

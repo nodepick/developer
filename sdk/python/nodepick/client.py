@@ -117,6 +117,34 @@ class NodePickClient:
             self.set_api_key(data["accessToken"])
         return data
 
+    def auth_cli_start(self, client_name: Optional[str] = None) -> Dict[str, Any]:
+        """Start a CLI browser/device authentication session (`POST /api/v1/auth/cli/start`)."""
+        payload: Dict[str, Any] = {}
+        if client_name:
+            payload["clientName"] = client_name
+        response = self._client.post("/api/v1/auth/cli/start", json=payload)
+        response.raise_for_status()
+        return response.json()
+
+    def auth_cli_poll(self, device_code: str) -> Dict[str, Any]:
+        """Poll a CLI browser/device authentication session (`POST /api/v1/auth/cli/poll`)."""
+        if not device_code:
+            raise ValueError("device_code is required")
+        response = self._client.post("/api/v1/auth/cli/poll", json={"deviceCode": device_code})
+        response.raise_for_status()
+        data = response.json()
+        if isinstance(data, dict) and data.get("status") == "approved":
+            session_token = data.get("token") or data.get("apiKey")
+            if session_token:
+                self.set_api_key(session_token)
+        return data
+
+    def auth_cli_logout(self) -> Dict[str, Any]:
+        """Revoke the active CLI session token server-side (`POST /api/v1/auth/cli/logout`)."""
+        response = self._client.post("/api/v1/auth/cli/logout", json={})
+        response.raise_for_status()
+        return response.json()
+
     def get_me(self) -> Dict[str, Any]:
         """Get current user profile (`GET /api/v1/me`)."""
         response = self._client.get("/api/v1/me")
@@ -328,8 +356,8 @@ class NodePickClient:
 
     def node_create(
         self,
-        memory: Optional[Union[int, float]] = 1,
-        cpu: Optional[int] = 1,
+        memory: Optional[Union[int, float]] = None,
+        cpu: Optional[int] = None,
         network_type: str = "private",
         display_name: Optional[str] = None,
         storage_gb: Optional[int] = None,
@@ -342,12 +370,14 @@ class NodePickClient:
         system_id: Optional[str] = None,
         host_id: Optional[str] = None,
         max_price: Optional[float] = None,
+        tier: Optional[str] = None,
+        free: bool = False,
     ) -> Dict[str, Any]:
         """Deploy a new compute node (`POST /api/v1/nodes`).
 
         Args:
-            memory: System RAM in gigabytes (GB). Minimum: 1 GB (default: 1).
-            cpu: Number of vCPUs. Minimum: 1 vCPU (default: 1).
+            memory: System RAM in gigabytes (GB). Minimum: 1 GB (default: 1, or 2 for free tier).
+            cpu: Number of vCPUs. Minimum: 1 vCPU (default: 1, or 2 for free tier).
             network_type: Network type ("private" or "public", default: "private").
             display_name: Optional human-readable display name.
             storage_gb: Disk storage in gigabytes (GB). Minimum: 10 GB (default: 10).
@@ -360,16 +390,25 @@ class NodePickClient:
             system_id: Specific compute host ID to pin placement.
             host_id: Alias for system_id.
             max_price: Maximum monthly USD rate willing to pay.
+            tier: Compute tier ("free" or "paid").
+            free: Shorthand for tier="free" (2 vCPU, 2 GB RAM, 10 GB disk, 24h TTL).
         """
+        effective_tier = "free" if free else (tier.strip().lower() if isinstance(tier, str) and tier.strip() else None)
+        is_free = effective_tier == "free"
+
         raw_storage = storage_gb if storage_gb is not None else (storage if storage is not None else disk)
         effective_storage_gb = _normalize_storage_gb(raw_storage) if raw_storage is not None else 10
 
+        default_mem = 2.0 if is_free else 1.0
+        default_cpu = 2 if is_free else 1
+
         # Enforce minimum requirements: 1 GB RAM, 1 vCPU, 10 GB Disk
-        effective_mem_gb = _normalize_memory_gb(memory) if memory is not None else 1.0
+        effective_mem_gb = _normalize_memory_gb(memory) if memory is not None else default_mem
         if effective_mem_gb < 1.0:
             raise ValueError(f"Memory must be at least 1 GB (got {memory})")
 
-        if cpu is not None and cpu < 1:
+        effective_cpu = cpu if cpu is not None else default_cpu
+        if effective_cpu < 1:
             raise ValueError(f"CPU must be at least 1 vCPU (got {cpu})")
 
         if effective_storage_gb < 10:
@@ -380,9 +419,11 @@ class NodePickClient:
         payload: Dict[str, Any] = {
             "networkType": network_type,
             "memory": req_mem,
-            "cpu": cpu if cpu is not None else 1,
+            "cpu": effective_cpu,
             "storageGb": effective_storage_gb,
         }
+        if effective_tier is not None:
+            payload["tier"] = effective_tier
         if display_name is not None:
             payload["displayName"] = display_name
         if region is not None:

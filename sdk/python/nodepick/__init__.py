@@ -7,7 +7,7 @@ if not logger.handlers:
     logger.addHandler(logging.NullHandler())
     logger.setLevel(logging.WARNING)
 
-__version__ = "0.1.7"
+__version__ = "0.1.8"
 
 from .client import NodePickClient
 from .mcp import NodepickMCPClient, resolve_mcp_url
@@ -83,12 +83,21 @@ def vpc_get(vpc_id: str) -> Dict[str, Any]:
 def vpc_delete(vpc_id: str) -> Dict[str, Any]:
     return _get_default_client().vpc_delete(vpc_id)
 
+def auth_cli_start(client_name: Optional[str] = None) -> Dict[str, Any]:
+    return _get_default_client().auth_cli_start(client_name=client_name)
+
+def auth_cli_poll(device_code: str) -> Dict[str, Any]:
+    return _get_default_client().auth_cli_poll(device_code)
+
+def auth_cli_logout() -> Dict[str, Any]:
+    return _get_default_client().auth_cli_logout()
+
 def node_list() -> List[Dict[str, Any]]:
     return _get_default_client().node_list()
 
 def node_create(
-    memory: Optional[Union[int, float]] = 1,
-    cpu: Optional[int] = 1,
+    memory: Optional[Union[int, float]] = None,
+    cpu: Optional[int] = None,
     network_type: str = "private",
     display_name: Optional[str] = None,
     storage_gb: Optional[int] = None,
@@ -101,6 +110,8 @@ def node_create(
     system_id: Optional[str] = None,
     host_id: Optional[str] = None,
     max_price: Optional[float] = None,
+    tier: Optional[str] = None,
+    free: bool = False,
 ) -> Dict[str, Any]:
     return _get_default_client().node_create(
         memory=memory,
@@ -117,6 +128,8 @@ def node_create(
         system_id=system_id,
         host_id=host_id,
         max_price=max_price,
+        tier=tier,
+        free=free,
     )
 
 def node_wait(node_ids: List[str], delay: float = 1.0):
@@ -197,6 +210,9 @@ __all__ = [
     "vpc_create",
     "vpc_get",
     "vpc_delete",
+    "auth_cli_start",
+    "auth_cli_poll",
+    "auth_cli_logout",
     "node_list",
     "node_create",
     "node_wait",

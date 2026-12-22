@@ -53,6 +53,12 @@ Check the official [`Documentation`](https://docs.nodepick.ai/cli-reference/over
 ### Basic Usage
 
 ```bash
+# Instant shell: auto-authenticates in your browser, provisions a free node if needed, and connects via SSH
+np sh
+
+# Create a free-tier starter node (2 vCPU, 2 GB RAM, 10 GB disk, 24h TTL; no card or SSH key required)
+np node create --free
+
 # Check version
 np --version
 
@@ -78,7 +84,10 @@ np ssh <node_id_or_name> -i ~/.ssh/id_ed25519
 ### Authentication
 
 ```bash
-# Configure API key (and optional base URL) securely in OS keyring
+# Log in via your browser (opens /cli-auth and stores a developer API key in OS keyring)
+np auth login
+
+# Or manually configure an API key (and optional base URL) in OS keyring
 np auth configure
 
 # Test API authentication status & organization details

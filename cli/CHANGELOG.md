@@ -1,5 +1,13 @@
 # CHANGELOG.md
 
+## [0.2.2] - 2026-12-19
+
+### Added
+- Added `np auth login` browser/device authentication flow (`POST /api/v1/auth/cli/start` and `/poll`) with automatic browser launch and OS keyring storage.
+- Added `--free` flag to `np node create` (and `free=True` / `tier="free"` in Python SDK `node_create`) to provision a free starter node (2 vCPU, 2 GB RAM, 10 GB disk, 24h TTL) without requiring a credit card or static SSH key.
+- Added top-level `np sh` command to automatically log in if needed, connect to an active node (or launch a free starter node), and drop directly into an SSH shell using a short-lived User CA certificate.
+- Added `auth_cli_start()` and `auth_cli_poll()` to the Python SDK (`nodepick` v0.1.8).
+
 ## [0.2.1] - 2026-12-13
 
 ### Added

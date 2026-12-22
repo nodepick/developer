@@ -4,7 +4,7 @@ from .commands.node import app as node_app
 from .commands.compute import compute_command
 from .commands.regions import regions_command
 from .commands.network import app as network_app
-from .commands.ssh import app as ssh_app
+from .commands.ssh import app as ssh_app, sh_command
 from .commands.ai import app as ai_app
 from .auth.login import app as auth_app
 from . import __version__
@@ -70,6 +70,12 @@ app.command(
     "regions",
     help="List available compute regions.",
 )(regions_command)
+
+app.command(
+    "sh",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    help="Open an instant SSH shell (auto-authenticates and provisions a free node if needed).",
+)(sh_command)
 
 if __name__ == "__main__":
     app()
