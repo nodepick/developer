@@ -8,7 +8,15 @@ from typing import Optional
 from rich.console import Console
 import keyring
 import nodepick
-from ..core.config import get_api_key, get_base_url, load_config, save_config
+from ..core.config import (
+    _keyring_delete as _config_keyring_delete,
+    _keyring_get as _config_keyring_get,
+    _keyring_set as _config_keyring_set,
+    get_api_key,
+    get_base_url,
+    load_config,
+    save_config,
+)
 from ..core.exceptions import handle_error
 
 KEYRING_SERVICE = "nodepick-cli"
@@ -28,25 +36,22 @@ def _get_api_key_with_source() -> tuple:
             return kr_key, "OS keyring"
     except Exception:
         pass
+    fallback = _config_keyring_get(KEYRING_API_KEY)
+    if fallback:
+        return fallback, "~/.nodepick/credentials.json"
     return None, None
 
 
 def _keyring_get(key_name: str) -> Optional[str]:
-    try:
-        return keyring.get_password(KEYRING_SERVICE, key_name) or None
-    except Exception:
-        return None
+    return _config_keyring_get(key_name)
 
 
 def _keyring_set(key_name: str, value: str) -> None:
-    keyring.set_password(KEYRING_SERVICE, key_name, value)
+    _config_keyring_set(key_name, value)
 
 
 def _keyring_delete(key_name: str) -> None:
-    try:
-        keyring.delete_password(KEYRING_SERVICE, key_name)
-    except Exception:
-        pass  # already absent
+    _config_keyring_delete(key_name)
 
 
 def run_browser_login(

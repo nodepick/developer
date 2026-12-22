@@ -6,6 +6,7 @@ from typing import Optional, Dict, Any
 
 CONFIG_DIR = Path.home() / ".nodepick"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+CREDENTIALS_FILE = CONFIG_DIR / "credentials.json"
 
 KEYRING_SERVICE = "nodepick-cli"
 KEYRING_API_KEY  = "api_key"
@@ -48,15 +49,44 @@ def save_config(data: Dict[str, Any]) -> None:
 MCP_NODES_KEY = "mcp_nodes"
 
 
+def _load_credentials_file() -> Dict[str, str]:
+    if not CREDENTIALS_FILE.exists():
+        return {}
+    try:
+        os.chmod(CREDENTIALS_FILE, 0o600)
+        with open(CREDENTIALS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_credentials_file(data: Dict[str, str]) -> None:
+    get_config_dir()
+    with open(CREDENTIALS_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.chmod(CREDENTIALS_FILE, 0o600)
+
+
 def _keyring_get(key_name: str) -> Optional[str]:
     try:
-        return keyring.get_password(KEYRING_SERVICE, key_name) or None
+        val = keyring.get_password(KEYRING_SERVICE, key_name)
+        if val:
+            return val
     except Exception:
-        return None
+        pass
+    return _load_credentials_file().get(key_name) or None
 
 
 def _keyring_set(key_name: str, value: str) -> None:
-    keyring.set_password(KEYRING_SERVICE, key_name, value)
+    try:
+        keyring.set_password(KEYRING_SERVICE, key_name, value)
+        return
+    except Exception:
+        # Headless Linux servers/VMs often have no OS keyring backend; fall back to 0600 file.
+        creds = _load_credentials_file()
+        creds[key_name] = value
+        _save_credentials_file(creds)
 
 
 def _keyring_delete(key_name: str) -> None:
@@ -64,6 +94,10 @@ def _keyring_delete(key_name: str) -> None:
         keyring.delete_password(KEYRING_SERVICE, key_name)
     except Exception:
         pass
+    creds = _load_credentials_file()
+    if key_name in creds:
+        creds.pop(key_name, None)
+        _save_credentials_file(creds)
 
 
 def mcp_keyring_key(node_id: str) -> str:

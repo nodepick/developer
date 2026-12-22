@@ -62,11 +62,19 @@ def handle_error(e: Exception, message: str = "An error occurred"):
         if err_msg:
             console.print(f"[bold red]{message}:[/bold red] {err_msg}")
         elif status == 404:
-            console.print("[bold red]Node not found[/bold red]")
+            req_url = str(e.request.url) if getattr(e, "request", None) else ""
+            if "/nodes/" in req_url:
+                console.print("[bold red]Node not found[/bold red]")
+            else:
+                detail = f" (HTTP 404: {req_url})" if req_url else " (HTTP 404)"
+                console.print(
+                    f"[bold red]{message}:[/bold red] Endpoint not found{detail}. "
+                    "Check your --base-url or ensure the API server is up to date."
+                )
         elif status == 400:
             console.print("[bold red]Invalid request[/bold red]")
         elif status in (401, 403):
-            console.print("[bold red]Authentication failed.[/bold red] Check your API key or run 'np auth configure'.")
+            console.print("[bold red]Authentication failed.[/bold red] Run 'np auth login' or check your API key.")
         else:
             console.print(f"[bold red]{message}:[/bold red] {e}")
     else:

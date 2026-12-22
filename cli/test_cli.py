@@ -1203,6 +1203,26 @@ class TestCliCommands(unittest.TestCase):
                 remote_args=[],
             )
 
+    def test_auth_login_404_does_not_print_node_not_found(self):
+        from unittest.mock import patch, MagicMock
+        import httpx
+        from nodepick_cli.core.formatters import set_output_format, OutputFormat
+
+        set_output_format(OutputFormat.TABLE)
+        req = httpx.Request("POST", "https://api.nodepick.ai/api/v1/auth/cli/start")
+        resp = httpx.Response(404, text="<html>Not Found</html>", request=req)
+        mock_client = MagicMock()
+        mock_client.auth_cli_start.side_effect = httpx.HTTPStatusError(
+            "Not Found", request=req, response=resp
+        )
+
+        with patch("nodepick_cli.auth.login.nodepick.NodePickClient", return_value=mock_client):
+            res = runner.invoke(app, ["auth", "login", "--no-browser"])
+            self.assertEqual(res.exit_code, 1)
+            self.assertNotIn("Node not found", res.output)
+            self.assertIn("Endpoint not found", res.output)
+            self.assertIn("/api/v1/auth/cli/start", res.output)
+
 
 if __name__ == "__main__":
     unittest.main()
